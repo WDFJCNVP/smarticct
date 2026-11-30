@@ -26,6 +26,8 @@ new class extends Component
 
     #[Locked] public bool $awaitingResult = false;
     #[Locked] public ?string $pendingReference = null;
+    #[Locked] public ?string $resultStatus = null;     // null | 'success' | 'failed'
+    #[Locked] public ?string $resultReference = null;  // shown on the result screen
 
     public string $withdrawAmount = '';
     public string $provider = 'instapay'; // defaults to instant
@@ -241,8 +243,10 @@ new class extends Component
                 'metadata' => array_merge((array) $transaction->metadata, (array) $result['response']),
             ]);
 
-            $this->addError('withdrawAmount', 'Withdrawal request failed. Please check your details and try again.');
-            Flux::toast(variant: 'danger', duration: 4000, heading: 'Withdrawal failed.', text: 'Please check your details and try again.');
+            // PayMongo rejected the request outright, so no webhook will ever arrive.
+            // Show the failed result screen now instead of waiting.
+            $this->resultStatus    = 'failed';
+            $this->resultReference = $transaction->reference_no;
             return;
         }
 
@@ -281,22 +285,32 @@ new class extends Component
             return;
         }
 
+        // Swap the spinner for the final status. The user leaves via the buttons.
         $this->awaitingResult   = false;
         $this->pendingReference = null;
+        $this->resultReference  = $transaction->reference_no;
+        $this->resultStatus     = $transaction->status === 'success' ? 'success' : 'failed';
+    }
 
-        if ($transaction->status === 'success') {
-            Flux::toast(variant: 'success', duration: 4000, heading: 'Withdrawal Successful',
-                text: 'Your funds have been transferred successfully.');
+    /** "Try again" on the failed screen: close the modal, keep the form values. */
+    public function dismissResult(): void
+    {
+        $this->resultStatus    = null;
+        $this->resultReference = null;
+    }
 
+    /** "Back to dashboard" on the success screen. */
+    public function goToDashboard()
+    {
+        if ($this->resultStatus === 'success') {
+            // Flashed here (not when the webhook lands) so a Livewire poll or
+            // Echo request in between can't consume it before the dashboard loads.
             session()->flash('withdrawal_submitted', true);
-
-            $url = auth()->user()->role === 'admin' ? route('admin.dashboard') : route('operator.dashboard');
-            $this->js('setTimeout(() => Livewire.navigate(' . json_encode($url) . '), 1500)');
-            return;
         }
 
-        Flux::toast(variant: 'danger', duration: 5000, heading: 'Withdrawal failed.',
-            text: 'Please check your details and try again.');
+        $url = auth()->user()->role === 'admin' ? route('admin.dashboard') : route('operator.dashboard');
+
+        return $this->redirect($url, navigate: true);
     }
 
     public function render()
@@ -424,13 +438,15 @@ new class extends Component
     </div>
     </div>
 
-    {{-- Waiting for the PayMongo webhook --}}
+    {{-- Full-page transaction modal: processing -> success / failed --}}
+    @php $showOverlay = $awaitingResult || $resultStatus !== null; @endphp
     <div
         @class([
-            'fixed inset-0 z-50 items-center justify-center bg-black/40 backdrop-blur-sm',
-            'flex'   => $awaitingResult,
-            'hidden' => ! $awaitingResult,
+            'fixed inset-0 z-[100] items-center justify-center bg-black/60 backdrop-blur-sm p-4',
+            'flex'   => $showOverlay,
+            'hidden' => ! $showOverlay,
         ])
+        role="dialog" aria-modal="true" aria-live="polite"
         wire:loading.flex
         wire:target="submitWithdrawal"
         @if ($awaitingResult) wire:poll.5s="checkWithdrawalStatus" @endif
@@ -440,18 +456,62 @@ new class extends Component
             if (on) timer = setTimeout(() => slow = true, 45000);
         })"
     >
-        <flux:card class="w-full max-w-sm p-6 text-center space-y-3">
-            <flux:icon.loading class="mx-auto size-8" />
-            <flux:heading size="lg">Processing your withdrawal…</flux:heading>
-            <flux:text size="sm">Please keep this page open while we wait for confirmation from the bank or e-wallet.</flux:text>
-
-            <div x-show="slow" class="space-y-2">
-                <flux:text size="sm">This is taking longer than usual. Your request was sent, so you can check the dashboard for the final status.</flux:text>
-                <flux:button size="sm" variant="ghost" wire:navigate
-                    :href="auth()->user()->role === 'admin' ? route('admin.dashboard') : route('operator.dashboard')">
-                    Go to dashboard
+        @if ($resultStatus === 'success')
+            {{-- ===== SUCCESS ===== --}}
+            <flux:card class="w-full max-w-sm p-6 text-center space-y-3">
+                <div class="mx-auto flex size-14 items-center justify-center rounded-full bg-green-500/10">
+                    <flux:icon.check-circle class="size-9 text-green-500" />
+                </div>
+                <flux:heading size="lg">Transaction successful</flux:heading>
+                <flux:text size="sm">Your money has been sent to the receiving bank or e-wallet.</flux:text>
+                @if ($resultReference)
+                    <flux:text size="xs">Ref: {{ $resultReference }}</flux:text>
+                @endif
+                <flux:button variant="primary" class="w-full" wire:click="goToDashboard">
+                    Back to dashboard
                 </flux:button>
-            </div>
-        </flux:card>
+            </flux:card>
+
+        @elseif ($resultStatus === 'failed')
+            {{-- ===== FAILED ===== --}}
+            <flux:card class="w-full max-w-sm p-6 text-center space-y-3">
+                <div class="mx-auto flex size-14 items-center justify-center rounded-full bg-danger/10">
+                    <flux:icon.x-circle class="size-9 text-danger" />
+                </div>
+                <flux:heading size="lg">Transaction failed</flux:heading>
+                <flux:text size="sm">
+                    We couldn't complete this transfer. No money was deducted from your balance.
+                    Please check your account details and try again.
+                </flux:text>
+                @if ($resultReference)
+                    <flux:text size="xs">Ref: {{ $resultReference }}</flux:text>
+                @endif
+                <div class="flex flex-col gap-2">
+                    <flux:button variant="primary" class="w-full" wire:click="dismissResult">
+                        Try again
+                    </flux:button>
+                    <flux:button variant="ghost" class="w-full" wire:navigate
+                        :href="auth()->user()->role === 'admin' ? route('admin.dashboard') : route('operator.dashboard')">
+                        Back to dashboard
+                    </flux:button>
+                </div>
+            </flux:card>
+
+        @else
+            {{-- ===== PROCESSING ===== --}}
+            <flux:card class="w-full max-w-sm p-6 text-center space-y-3">
+                <flux:icon.loading class="mx-auto size-10" />
+                <flux:heading size="lg">Processing your transaction…</flux:heading>
+                <flux:text size="sm">Please wait while we process your transaction. Don't close or refresh this page.</flux:text>
+
+                <div x-show="slow" x-cloak class="space-y-2">
+                    <flux:text size="sm">This is taking longer than usual. Your request was sent, so you can check the dashboard for the final status.</flux:text>
+                    <flux:button size="sm" variant="ghost" wire:navigate
+                        :href="auth()->user()->role === 'admin' ? route('admin.dashboard') : route('operator.dashboard')">
+                        Go to dashboard
+                    </flux:button>
+                </div>
+            </flux:card>
+        @endif
     </div>
 </div>
