@@ -384,6 +384,7 @@ new #[Layout('layouts.operator-layout')] class extends Component
                     <flux:table.column align="center" class="hidden sm:table-cell px-2 md:px-4 py-2">Trip</flux:table.column>
                     <flux:table.column align="center" class="hidden sm:table-cell px-2 md:px-4 py-2">Passengers</flux:table.column>
                     <flux:table.column align="center" class="hidden md:table-cell px-2 md:px-4 py-2">Full Payment</flux:table.column>
+                    <flux:table.column align="center" class="hidden md:table-cell px-2 md:px-4 py-2">Down Payment</flux:table.column>
                     <flux:table.column align="center" class="px-2 md:px-4 py-2">Status</flux:table.column>
                     <flux:table.column align="center" class="px-2 md:px-4 py-2">Action</flux:table.column>
                 </flux:table.columns>
@@ -428,6 +429,11 @@ new #[Layout('layouts.operator-layout')] class extends Component
                                 {{ $request->quoted_total !== null ? '₱' . number_format((float) $request->quoted_total, 2) : '—' }}
                             </flux:table.cell>
 
+                            <flux:table.cell align="center" class="hidden md:table-cell px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-table-row text-light-txt-body dark:text-dark-txt-body tabular-nums">
+                                {{-- The amount locked into the quote, or the one the passenger saw when sending the request --}}
+                                ₱{{ number_format((float) ($request->quoted_first_payment ?? $request->down_payment_amount ?? 0), 2) }}
+                            </flux:table.cell>
+
                             <flux:table.cell align="center" class="px-2 md:px-4 py-1.5 md:py-2">
                                 @php
                                     // A request past its deadline already reads "Expired", even before the clean-up job runs.
@@ -460,7 +466,7 @@ new #[Layout('layouts.operator-layout')] class extends Component
                         </flux:table.row>
                     @empty
                         <flux:table.row>
-                            <flux:table.cell colspan="8" class="px-2 md:px-4 py-4">
+                            <flux:table.cell colspan="9" class="px-2 md:px-4 py-4">
                                 <div class="flex flex-col items-center justify-center py-6 md:py-12 gap-2">
                                     <flux:icon.archive-box class="w-6 h-6 md:w-8 md:h-8 text-light-txt-muted dark:text-dark-txt-muted" />
                                     <x-text class="font-secondary text-sm md:text-table-row text-light-txt-muted dark:text-dark-txt-muted">
