@@ -301,8 +301,8 @@ Route::livewire('/tap/card', 'pages::tap_card.tap')->name('tap.card');
 Route::livewire('/operator/balance', 'pages::load_points.points_balance')->name('operator.balance');
 
 Route::middleware(['auth', 'active'])->group(function () {
-    Route::get('/topup/success',   [TopUpTransactionController::class, 'success'])->name('topup.success');
-    Route::get('/topup/cancel',    [TopUpTransactionController::class, 'cancel'])->name('topup.cancel');
+    Route::livewire('/topup/success', 'pages::card')->name('topup.success');
+    Route::livewire('/topup/cancel', 'pages::card')->name('topup.cancel');
 });
 
 Route::post('/webhook/paymongo', [WebhookController::class, 'handle'])->name('webhook.paymongo');
