@@ -14,6 +14,8 @@ new class extends Component
     public function markAllAsRead() {
         UserNotification::where('user_id', auth()->user()->id)->update(['is_read' => 1]);
 
+        unset($this->getNotification);
+
         event(new NotificationEvent());
     }
 
@@ -26,9 +28,17 @@ new class extends Component
 
     }
 
+    #[Computed]
+    public function unreadTotal(): int {
+        // Truthiness check instead of `=== 0`, which fails when is_read
+        // is cast to boolean or returned as a string.
+        return $this->getNotification->reject(fn ($n) => $n->is_read)->count();
+    }
+
     #[On('echo:notification-event,.NotificationEvent')]
     public function reloadNotification() {
         unset($this->getNotification);
+        unset($this->unreadTotal);
     }
 
     public function render() {
@@ -36,36 +46,20 @@ new class extends Component
 
         return $this->view()->layout('layouts.' . $role . '-layout');
     }
-
-    // public function mount() {
-    //     dd($this->getNotification);
-    // }
 };
 ?>
 
-<div>
+<div wire:poll.60s>
     <div class="flex items-center mb-6">
         <div class="flex-1 flex items-center gap-2">
             <flux:heading size="xl" class="font-primary">Notifications</flux:heading>
 
-            @php
-                
-                $total_unread_notification = 0;
-
-                foreach($this->getNotification as $notification) {
-                    if ($notification->is_read === 0) {
-                        $total_unread_notification += 1;
-                    }
-                }
-
-            @endphp
-
-            @if ($total_unread_notification)
-                <flux:badge color="blue" size="sm" class="font-secondary">{{ $total_unread_notification }} Unread</flux:badge>
-            @elseif($this->getNotification->isEmpty())
+            @if ($this->unreadTotal > 0)
+                <flux:badge color="blue" size="sm" class="font-secondary">{{ $this->unreadTotal }} Unread</flux:badge>
+            @elseif ($this->getNotification->isEmpty())
             @else
                 <flux:badge color="zinc" size="sm" class="font-secondary">All read</flux:badge>
-            @endif            
+            @endif
         </div>
 
         <div>
@@ -79,23 +73,23 @@ new class extends Component
     <div>
         @forelse ($this->getNotification as $notification)
 
-            <x-notification-container :notification_id="$notification->id" href="/notification/{{ $notification->id }}" >
-                @if ($notification->is_read === 0)  
-                    <div class="relative inline-block">
-                        <span class="absolute -top-0.2 -left-0.2 z-10 block h-1.5 w-1.5 rounded-full bg-danger ring-2 ring-white dark:ring-dark-surface"></span>
-                        @if ($notification->notification?->type === 'Rental')
-                            <flux:icon.truck class="h-5 w-5 text-primary dark:text-white" />
-                        @else
-                            <flux:icon.envelope class="h-5 w-5 text-primary dark:text-white" />
-                        @endif
-                    </div>
-                @else
+            <x-notification-container :notification_id="$notification->id" href="/notification/{{ $notification->id }}" wire:key="notification-{{ $notification->id }}">
+                <div class="relative inline-block shrink-0">
+                    {{-- Red dot on the top-left corner of the icon: unread only --}}
+                    @unless ($notification->is_read)
+                        <span class="absolute -top-1 -left-1 z-10 block h-2.5 w-2.5 rounded-full bg-danger dark:bg-dark-danger ring-2 ring-white dark:ring-dark-surface" aria-label="Unread"></span>
+                    @endunless
+
                     @if ($notification->notification?->type === 'Rental')
-                        <flux:icon.truck class="h-5 w-5 text-primary dark:text-white" />
+                        <flux:icon.truck class="h-5 w-5 text-primary dark:text-white {{ $notification->is_read ? 'opacity-60' : '' }}" />
+                    @elseif ($notification->is_read)
+                        {{-- Read: open envelope --}}
+                        <flux:icon.envelope-open class="h-5 w-5 text-primary dark:text-white opacity-60" />
                     @else
+                        {{-- Unread: closed envelope --}}
                         <flux:icon.envelope class="h-5 w-5 text-primary dark:text-white" />
                     @endif
-                @endif
+                </div>
 
                 <div class="flex-1 min-w-0">
                     <x-text color="blue" variant="strong" class="font-secondary text-light-txt-primary dark:text-dark-txt-primary">

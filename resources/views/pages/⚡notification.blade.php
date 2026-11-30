@@ -81,8 +81,12 @@ new class extends Component
     public function mount() {
         abort_if($this->user_notification->user_id !== auth()->id(), 404);
 
-        if($this->user_notification->is_read === 0) {
-            $this->user_notification->update(['is_read' => true]);
+        // Don't compare with `=== 0`: if the model casts is_read to boolean
+        // (or the driver returns a string), that check is never true and the
+        // notification would never be marked as read.
+        if (! $this->user_notification->is_read) {
+            // forceFill so it works even if is_read isn't in $fillable.
+            $this->user_notification->forceFill(['is_read' => true])->save();
         }
     }
 };
@@ -108,7 +112,8 @@ new class extends Component
                 @if ($this->notificationDetails->notification?->type === 'Rental')
                     <flux:icon.truck class="w-5 h-5 text-primary dark:text-white" />
                 @else
-                    <flux:icon.envelope class="w-5 h-5 text-primary dark:text-white" />
+                    {{-- Opening the notification marks it as read, so show the open envelope --}}
+                    <flux:icon.envelope-open class="w-5 h-5 text-primary dark:text-white" />
                 @endif
             </div>
 
