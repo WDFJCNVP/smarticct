@@ -17,12 +17,13 @@ new class extends Component
 
     // Unread-first so a burst of new notifications doesn't get pushed out
     // of the preview by older, already-read ones.
+    // is_read: 0 = unread, 1 = read, so ascending puts unread on top.
     #[Computed]
     public function recentNotifications()
     {
         return UserNotification::with('notification')
             ->where('user_id', auth()->id())
-            ->orderByDesc('is_read')
+            ->orderBy('is_read')
             ->latest()
             ->take(5)
             ->get();
@@ -38,9 +39,11 @@ new class extends Component
 ?>
 
 <flux:dropdown position="bottom" align="end">
-    <div class="relative inline-block">
+    {{-- Polling fallback: heals the bell if a websocket message is dropped --}}
+    <div class="relative inline-block" wire:poll.60s>
         <button
             type="button"
+            wire:click="refreshNotifications"
             class="relative flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 h-8 sm:h-9 rounded-lg border border-light-bd-default dark:border-dark-bd-default text-light-txt-body dark:text-dark-txt-body hover:bg-light-subtle dark:hover:bg-dark-subtle transition font-secondary text-xs sm:text-table-row shrink-0"
             aria-label="Notifications"
         >
@@ -66,15 +69,16 @@ new class extends Component
 
         @forelse ($this->recentNotifications as $item)
             <flux:menu.item
+                wire:key="notif-{{ $item->id }}"
                 :href="route('notification', $item->id)"
                 wire:navigate
-                class="!items-start !whitespace-normal"
+                class="!items-start !whitespace-normal {{ $item->is_read ? '' : 'bg-red-50/60 dark:bg-white/5' }}"
             >
                 <div class="flex items-start gap-2 w-full py-0.5">
                     @if (! $item->is_read)
-                        <span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-primary dark:bg-dark-primary shrink-0"></span>
+                        <span class="mt-1.5 w-2 h-2 rounded-full bg-danger dark:bg-dark-danger shrink-0" aria-label="Unread"></span>
                     @else
-                        <span class="mt-1.5 w-1.5 h-1.5 shrink-0"></span>
+                        <span class="mt-1.5 w-2 h-2 shrink-0"></span>
                     @endif
                     <div class="min-w-0 flex-1">
                         <p class="text-sm font-medium text-light-txt-primary dark:text-dark-txt-primary truncate">
