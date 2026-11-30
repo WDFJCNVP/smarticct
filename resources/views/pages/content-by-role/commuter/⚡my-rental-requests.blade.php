@@ -107,6 +107,26 @@ new #[Layout('layouts.commuter-layout')] class extends Component
             : null;
     }
 
+    /** The request shown in the details window (confirmed bookings). */
+    public ?int $viewingRequestId = null;
+
+    #[Computed]
+    public function viewing(): ?RentalRequest
+    {
+        return $this->viewingRequestId
+            ? RentalRequest::forPassenger(auth()->user())->with('vehicle.user')->find($this->viewingRequestId)
+            : null;
+    }
+
+    public function openDetails(int $id): void
+    {
+        $this->mine($id);
+
+        $this->viewingRequestId = $id;
+
+        Flux::modal('request-details')->show();
+    }
+
     public function dismissPaymentNotice(): void
     {
         $this->payment = null;
@@ -295,198 +315,188 @@ new #[Layout('layouts.commuter-layout')] class extends Component
         </div>
     @endif
 
-    <div class="space-y-3 mb-4">
-        @forelse ($this->requests as $request)
-            @php
-                $first     = (float) ($request->quoted_first_payment ?? 0);
-                $total     = $request->quoted_total !== null ? (float) $request->quoted_total : null;
-                $lapsedQuote = $request->status === $S::Quoted
-                    && $request->quote_expires_at && $request->quote_expires_at->isPast();
-                $lapsedHold  = $request->status === $S::AwaitingPayment
-                    && $request->hold_expires_at && $request->hold_expires_at->isPast();
-                $lapsedWait  = $request->status === $S::Pending
-                    && $request->respond_by && $request->respond_by->isPast();
-                $lapsed = $lapsedQuote || $lapsedHold || $lapsedWait;
+    {{-- ===================== REQUESTS TABLE ===================== --}}
+    <flux:card class="mb-4 p-0! overflow-hidden">
+        <div class="overflow-x-auto">
+            <flux:table container:class="md:max-h-160">
+                <flux:table.columns sticky class="bg-light-secondary/50 items-center bg-light-subtle/50 dark:bg-dark-secondary/50 font-secondary text-nav-label text-light-txt-muted dark:text-dark-txt-muted">
+                    <flux:table.column align="center" class="px-2 md:px-4 py-2">Service</flux:table.column>
+                    <flux:table.column align="center" class="px-2 md:px-4 py-2">Vehicle</flux:table.column>
+                    <flux:table.column align="center" class="hidden md:table-cell px-2 md:px-4 py-2">Route</flux:table.column>
+                    <flux:table.column align="center" class="px-2 md:px-4 py-2">Trip date</flux:table.column>
+                    <flux:table.column align="center" class="hidden sm:table-cell px-2 md:px-4 py-2">Passengers</flux:table.column>
+                    <flux:table.column align="center" class="px-2 md:px-4 py-2">Full Payment</flux:table.column>
+                    <flux:table.column align="center" class="hidden md:table-cell px-2 md:px-4 py-2">Down Payment</flux:table.column>
+                    <flux:table.column align="center" class="px-2 md:px-4 py-2">Status</flux:table.column>
+                    <flux:table.column align="center" class="hidden lg:table-cell px-2 md:px-4 py-2">Requested</flux:table.column>
+                    <flux:table.column align="center" class="px-2 md:px-4 py-2">Action</flux:table.column>
+                </flux:table.columns>
 
-                $badgeColor = $lapsed ? 'red' : match ($request->status) {
-                    $S::Pending         => 'yellow',
-                    $S::Quoted          => 'blue',
-                    $S::AwaitingPayment => 'orange',
-                    $S::Confirmed       => 'green',
-                    $S::Completed       => 'zinc',
-                    default             => 'red',
-                };
-                $badgeText = $lapsed ? 'Expired' : $request->status->label();
-            @endphp
+                <flux:table.rows>
+                    @forelse ($this->requests as $request)
+                        @php
+                            // A request past its deadline already reads "Expired", even before the clean-up job runs.
+                            $lapsed = $request->isLapsed();
+                            // The down payment locked into the quote, or the one shown when the request was sent.
+                            $down   = (float) ($request->quoted_first_payment ?? $request->down_payment_amount ?? 0);
+                            $total  = $request->quoted_total !== null ? (float) $request->quoted_total : null;
 
-            <flux:card wire:key="request-{{ $request->id }}" class="!p-4 sm:!p-5 !bg-primary !border-primary dark:!border-white/15">
-                <div class="flex items-start justify-between gap-3">
-                    <div class="flex items-center gap-3 min-w-0">
-                        <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 text-white shrink-0">
-                            <flux:icon.truck class="w-4 h-4 sm:w-5 sm:h-5" />
-                        </div>
-                        <div class="min-w-0">
-                            <x-text class="font-medium text-white text-sm sm:text-base">
+                            $badgeColor = $lapsed ? 'red' : match ($request->status) {
+                                $S::Pending         => 'yellow',
+                                $S::Quoted          => 'blue',
+                                $S::AwaitingPayment => 'orange',
+                                $S::Confirmed       => 'green',
+                                $S::Completed       => 'zinc',
+                                default             => 'red',
+                            };
+
+                            // One line under the badge: the deadline to act on, or why it closed.
+                            $statusNote = null;
+                            if ($lapsed) {
+                                $statusNote = match ($request->status) {
+                                    $S::Quoted          => 'The quote was not answered in time.',
+                                    $S::AwaitingPayment => 'The payment time passed.',
+                                    default             => 'The operator did not reply in time.',
+                                };
+                            } elseif ($request->status === $S::Pending && $request->respond_by) {
+                                $statusNote = 'Operator replies by ' . $request->respond_by->format('M d, g:i A');
+                            } elseif ($request->status === $S::Quoted && $request->quote_expires_at) {
+                                $statusNote = 'Answer by ' . $request->quote_expires_at->format('M d, g:i A');
+                            } elseif ($request->status === $S::AwaitingPayment && $request->hold_expires_at) {
+                                $statusNote = 'Pay by ' . $request->hold_expires_at->format('M d, g:i A');
+                            } elseif (filled($request->status_reason) && $request->status !== $S::Confirmed) {
+                                $statusNote = $request->status_reason;
+                            }
+                        @endphp
+
+                        <flux:table.row :key="$request->id">
+                            <flux:table.cell align="center" class="px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-table-row text-light-txt-body dark:text-dark-txt-body">
                                 {{ $request->event_name }}
-                            </x-text>
-                            <x-text class="text-xs text-white/70">
-                                <span class="font-mono">{{ $request->vehicle->plate_number }}</span> · {{ $request->vehicle->vehicle_type }}
-                            </x-text>
-                        </div>
-                    </div>
-                    <span class="inline-flex shrink-0 rounded-md bg-white">
-                        <flux:badge :color="$badgeColor" size="sm" class="font-secondary text-badge text-xs">{{ $badgeText }}</flux:badge>
-                    </span>
-                </div>
+                            </flux:table.cell>
 
-                <div class="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-2 text-sm">
-                    <div>
-                        <span class="block text-[10px] sm:text-xs text-white/70 uppercase tracking-wider">Route</span>
-                        <span class="text-white/85">{{ $request->pickup_municipality }} → {{ $request->destination_municipality }}</span>
-                    </div>
-                    <div>
-                        <span class="block text-[10px] sm:text-xs text-white/70 uppercase tracking-wider">Trip</span>
-                        <span class="text-white/85">
-                            {{ $request->trip_start_at->format('M d, g:i A') }} – {{ $request->trip_end_at->format($request->trip_end_at->isSameDay($request->trip_start_at) ? 'g:i A' : 'M d, g:i A') }}
-                        </span>
-                    </div>
-                    <div>
-                        <span class="block text-[10px] sm:text-xs text-white/70 uppercase tracking-wider">Passengers</span>
-                        <span class="text-white/85">{{ $request->passenger_count }}</span>
-                    </div>
-                </div>
+                            <flux:table.cell align="center" class="px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-table-row text-light-txt-body dark:text-dark-txt-body">
+                                <span class="font-mono">{{ $request->vehicle->plate_number }}</span>
+                                <span class="block text-[10px] md:text-xs text-light-txt-muted dark:text-dark-txt-muted">{{ $request->vehicle->vehicle_type }}</span>
+                            </flux:table.cell>
 
-                {{-- ---------- state-specific area ---------- --}}
+                            <flux:table.cell align="center" class="hidden md:table-cell px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-timestamp text-light-txt-body dark:text-dark-txt-body">
+                                {{ $request->pickup_municipality }} → {{ $request->destination_municipality }}
+                                <span class="block max-w-[16rem] truncate text-xs text-light-txt-muted dark:text-dark-txt-muted" title="{{ $request->pickup_details }} → {{ $request->destination_details }}">
+                                    {{ $request->pickup_details }} → {{ $request->destination_details }}
+                                </span>
+                            </flux:table.cell>
 
-                {{-- Waiting for the operator --}}
-                @if ($request->status === $S::Pending && ! $lapsedWait)
-                    <div class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3">
-                        <x-text class="text-xs text-white/70">
-                            Waiting for the operator to reply{{ $request->respond_by ? ' by ' . $request->respond_by->format('M d, g:i A') : '' }}.
-                        </x-text>
-                        <flux:button
-                            wire:click="cancel({{ $request->id }})"
-                            wire:confirm="Cancel this request?"
-                            size="sm" variant="ghost" class="font-secondary !text-white hover:!bg-white/10"
-                        >Cancel request</flux:button>
-                    </div>
+                            <flux:table.cell align="center" class="px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-timestamp text-light-txt-muted dark:text-dark-txt-muted">
+                                {{ $request->trip_start_at->format('M d, Y') }}
+                                @if ($request->whole_day)
+                                    <span class="block text-xs">
+                                        {{ $request->trip_end_at->isSameDay($request->trip_start_at) ? 'Whole day' : 'to ' . $request->trip_end_at->format('M d, Y') . ' · Whole day' }}
+                                    </span>
+                                @else
+                                    <span class="block text-xs">{{ $request->trip_start_at->format('g:i A') }} – {{ $request->trip_end_at->format($request->trip_end_at->isSameDay($request->trip_start_at) ? 'g:i A' : 'M d, g:i A') }}</span>
+                                @endif
+                            </flux:table.cell>
 
-                {{-- A quote to answer --}}
-                @elseif ($request->status === $S::Quoted && ! $lapsedQuote)
-                    <div class="mt-4 rounded-lg bg-white/10 p-3 sm:p-4">
-                        <p class="text-[10px] sm:text-xs uppercase tracking-wider text-white/70">The operator's price</p>
-                        <p class="text-2xl font-bold font-primary text-white tabular-nums">₱{{ number_format($total, 2) }}</p>
+                            <flux:table.cell align="center" class="hidden sm:table-cell px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-table-row text-light-txt-body dark:text-dark-txt-body tabular-nums">
+                                {{ $request->passenger_count }}
+                            </flux:table.cell>
 
-                        <div class="mt-2 grid grid-cols-2 gap-3 text-sm tabular-nums">
-                            <div>
-                                <span class="block text-[10px] text-white/70 uppercase tracking-wider">Pay online now</span>
-                                <span class="font-medium text-white/85">₱{{ number_format($first, 2) }}</span>
-                            </div>
-                            <div>
-                                <span class="block text-[10px] text-white/70 uppercase tracking-wider">Cash to the operator on the trip</span>
-                                <span class="font-medium text-white/85">₱{{ number_format(max(0, $total - $first), 2) }}</span>
-                            </div>
-                        </div>
+                            <flux:table.cell align="center" class="px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-table-row text-light-txt-body dark:text-dark-txt-body tabular-nums">
+                                @if ($total !== null)
+                                    ₱{{ number_format($total, 2) }}
+                                    @if ($request->status === $S::Quoted && ! $lapsed && filled($request->quote_note))
+                                        <span class="block max-w-[12rem] truncate text-xs text-light-txt-muted dark:text-dark-txt-muted" title="{{ $request->quote_note }}">Note: {{ $request->quote_note }}</span>
+                                    @endif
+                                @else
+                                    —
+                                @endif
+                            </flux:table.cell>
 
-                        @if (filled($request->quote_note))
-                            <p class="mt-2 text-sm text-white/85 break-words">{{ $request->quote_note }}</p>
-                        @endif
+                            <flux:table.cell align="center" class="hidden md:table-cell px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-table-row text-light-txt-body dark:text-dark-txt-body tabular-nums">
+                                ₱{{ number_format($down, 2) }}
+                            </flux:table.cell>
 
-                        <x-text class="mt-2 text-xs text-white/70">
-                            Answer by {{ $request->quote_expires_at?->format('M d, g:i A') }} ({{ $request->quote_expires_at?->diffForHumans() }}).
-                        </x-text>
-                    </div>
+                            <flux:table.cell align="center" class="px-2 md:px-4 py-1.5 md:py-2">
+                                <flux:badge :color="$badgeColor" size="sm" class="font-secondary text-badge text-xs">
+                                    {{ $lapsed ? 'Expired' : $request->status->label() }}
+                                </flux:badge>
+                            </flux:table.cell>
 
-                    <div class="mt-3 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-                        <flux:button
-                            wire:click="rejectQuote({{ $request->id }})"
-                            wire:confirm="Decline this price?"
-                            variant="ghost" class="w-full sm:w-auto justify-center font-secondary !text-white hover:!bg-white/10"
-                        >Decline</flux:button>
-                        <flux:button
-                            wire:click="acceptQuote({{ $request->id }})"
-                            wire:loading.attr="disabled"
-                            wire:target="acceptQuote({{ $request->id }})"
-                            variant="primary" class="w-full sm:w-auto justify-center font-secondary !bg-white !text-primary hover:!bg-white/90"
-                        >Accept quote</flux:button>
-                    </div>
+                            <flux:table.cell align="center" class="hidden lg:table-cell px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-timestamp text-light-txt-muted dark:text-dark-txt-muted whitespace-nowrap" title="{{ $request->created_at->format('M d, Y · g:i A') }}">
+                                {{ $request->created_at->diffForHumans() }}
+                            </flux:table.cell>
 
-                {{-- Accepted: waiting for the Down Payment --}}
-                @elseif ($request->status === $S::AwaitingPayment && ! $lapsedHold)
-                    <div class="mt-4 rounded-lg border border-amber-300/40 bg-amber-300/10 p-3 text-sm">
-                        <p class="font-medium text-white tabular-nums">
-                            Pay ₱{{ number_format($first, 2) }} to confirm your booking.
-                        </p>
-                        <p class="text-xs text-white/70">
-                            The dates are held for you until {{ $request->hold_expires_at->format('M d, g:i A') }} ({{ $request->hold_expires_at->diffForHumans() }}).
-                        </p>
-                    </div>
+                            <flux:table.cell align="center" class="px-2 md:px-4 py-1.5 md:py-2">
+                                <div class="flex flex-wrap items-center justify-center gap-1.5">
+                                    @if ($lapsed)
+                                        {{-- Expired: no action --}}
+                                        <span class="text-light-txt-muted dark:text-dark-txt-muted">—</span>
 
-                    <div class="mt-3 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-                        <flux:button
-                            wire:click="cancel({{ $request->id }})"
-                            wire:confirm="Cancel this booking? The dates will be released."
-                            variant="ghost" class="w-full sm:w-auto justify-center font-secondary !text-white hover:!bg-white/10"
-                        >Cancel booking</flux:button>
-                        <flux:button
-                            wire:click="openPayment({{ $request->id }})"
-                            variant="primary" class="w-full sm:w-auto justify-center font-secondary !bg-white !text-primary hover:!bg-white/90"
-                        >Pay now</flux:button>
-                    </div>
+                                    @elseif ($request->status === $S::Pending)
+                                        <flux:button
+                                            wire:click="cancel({{ $request->id }})"
+                                            wire:confirm="Cancel this request?"
+                                            size="sm" variant="danger" class="font-secondary"
+                                        >Cancel request</flux:button>
 
-                {{-- Confirmed or finished: show the operator's contact --}}
-                @elseif (in_array($request->status, [$S::Confirmed, $S::Completed], true))
-                    <div class="mt-4 rounded-lg bg-white/10 p-3 text-sm text-white/85 space-y-1">
-                        <p class="tabular-nums">
-                            Total price: <strong>₱{{ number_format($total ?? 0, 2) }}</strong>.
-                            You paid <strong>₱{{ number_format($first, 2) }}</strong> online.
-                            @if ($request->status === $S::Confirmed)
-                                Pay the balance of <strong>₱{{ number_format(max(0, ($total ?? 0) - $first), 2) }}</strong> in cash to the operator on the trip.
-                            @endif
-                        </p>
-                        <p>
-                            Operator: <strong>{{ $request->vehicle->user?->name ?? '—' }}</strong>
-                            @if (filled($request->vehicle->user?->phone_number))
-                                · {{ $request->vehicle->user->phone_number }}
-                            @endif
-                            @if (filled($request->vehicle->driver_name))
-                                · Driver: {{ $request->vehicle->driver_name }}
-                            @endif
-                        </p>
-                    </div>
+                                    @elseif ($request->status === $S::Quoted)
+                                        <flux:button
+                                            wire:click="rejectQuote({{ $request->id }})"
+                                            wire:confirm="Decline this price?"
+                                            size="sm" variant="ghost" class="font-secondary"
+                                        >Decline</flux:button>
+                                        <flux:button
+                                            wire:click="acceptQuote({{ $request->id }})"
+                                            wire:loading.attr="disabled"
+                                            wire:target="acceptQuote({{ $request->id }})"
+                                            size="sm" variant="primary" class="font-secondary"
+                                        >Accept quote</flux:button>
 
-                {{-- Everything else: closed, declined, expired, cancelled --}}
-                @else
-                    <div class="mt-4 border-t border-white/15 pt-3 text-xs text-white/70">
-                        @if ($lapsedQuote)
-                            The quote was not answered in time, so it expired.
-                        @elseif ($lapsedHold)
-                            The payment time passed, so the dates were released.
-                        @elseif ($lapsedWait)
-                            The operator did not reply in time.
-                        @elseif (filled($request->status_reason))
-                            {{ $request->status_reason }}
-                        @else
-                            This request is closed.
-                        @endif
-                    </div>
-                @endif
-            </flux:card>
-        @empty
-            <flux:card class="!p-6">
-                <div class="flex flex-col items-center justify-center py-8 gap-2 text-center">
-                    <flux:icon.inbox-stack class="w-8 h-8 text-light-txt-muted dark:text-dark-txt-muted" />
-                    <x-text class="text-sm text-light-txt-muted dark:text-dark-txt-muted">
-                        @if (isset($this->statusOptions[$this->statusFilter]))
-                            You have no "{{ $this->statusOptions[$this->statusFilter] }}" requests.
-                        @else
-                            You have not sent any rental requests yet.
-                        @endif
-                    </x-text>
-                </div>
-            </flux:card>
-        @endforelse
-    </div>
+                                    @elseif ($request->status === $S::AwaitingPayment)
+                                        <flux:button
+                                            wire:click="cancel({{ $request->id }})"
+                                            wire:confirm="Cancel this booking? The dates will be released."
+                                            size="sm" variant="ghost" class="font-secondary"
+                                        >Cancel booking</flux:button>
+                                        <flux:button
+                                            wire:click="openPayment({{ $request->id }})"
+                                            size="sm" variant="primary" class="font-secondary"
+                                        >Pay now</flux:button>
+
+                                    @elseif ($request->status === $S::Confirmed)
+                                        {{-- Operator contact and the cash balance live in the details window --}}
+                                        <flux:button
+                                            wire:click="openDetails({{ $request->id }})"
+                                            size="sm" variant="primary" class="font-secondary"
+                                        >Details</flux:button>
+
+                                    @else
+                                        {{-- Completed, declined, quote rejected, cancelled: no action --}}
+                                        <span class="text-light-txt-muted dark:text-dark-txt-muted">—</span>
+                                    @endif
+                                </div>
+                            </flux:table.cell>
+                        </flux:table.row>
+                    @empty
+                        <flux:table.row>
+                            <flux:table.cell colspan="10" class="px-2 md:px-4 py-4">
+                                <div class="flex flex-col items-center justify-center py-6 md:py-12 gap-2">
+                                    <flux:icon.inbox-stack class="w-6 h-6 md:w-8 md:h-8 text-light-txt-muted dark:text-dark-txt-muted" />
+                                    <x-text class="font-secondary text-sm md:text-table-row text-light-txt-muted dark:text-dark-txt-muted">
+                                        @if (isset($this->statusOptions[$this->statusFilter]))
+                                            You have no "{{ $this->statusOptions[$this->statusFilter] }}" requests.
+                                        @else
+                                            You have not sent any rental requests yet.
+                                        @endif
+                                    </x-text>
+                                </div>
+                            </flux:table.cell>
+                        </flux:table.row>
+                    @endforelse
+                </flux:table.rows>
+            </flux:table>
+        </div>
+    </flux:card>
 
     @if ($this->requests->hasPages())
         <div class="flex justify-end">{{ $this->requests->links() }}</div>
@@ -551,6 +561,62 @@ new #[Layout('layouts.commuter-layout')] class extends Component
                         variant="primary"
                         class="w-full sm:w-auto justify-center font-secondary"
                     >Continue to payment</flux:button>
+                </div>
+            </div>
+        @endif
+    </flux:modal>
+    {{-- ===================== DETAILS MODAL (confirmed bookings) ===================== --}}
+    <flux:modal name="request-details" class="w-[calc(100%-2rem)] sm:max-w-lg mx-auto rounded-xl">
+        @if ($this->viewing)
+            @php
+                $d      = $this->viewing;
+                $dFirst = (float) ($d->quoted_first_payment ?? 0);
+                $dTotal = (float) ($d->quoted_total ?? 0);
+                $place  = fn ($town, $brgy, $details) => collect([$town, filled($brgy) ? "Brgy. {$brgy}" : null, $details])->filter()->implode(', ');
+            @endphp
+
+            <div class="flex flex-col gap-4 max-h-[75vh] overflow-y-auto p-1">
+                <div>
+                    <flux:heading size="xl" class="!font-primary !font-bold text-light-txt-primary dark:text-dark-txt-primary">Booking details</flux:heading>
+                    <flux:text class="mt-1 font-secondary text-sm text-light-txt-muted dark:text-dark-txt-muted">
+                        {{ $d->event_name }} · {{ $d->vehicle->plate_number }} ({{ $d->vehicle->vehicle_type }})
+                    </flux:text>
+                </div>
+
+                <div class="space-y-2 text-sm text-light-txt-body dark:text-dark-txt-body">
+                    <p><span class="text-light-txt-muted dark:text-dark-txt-muted">From:</span> {{ $place($d->pickup_municipality, $d->pickup_barangay, $d->pickup_details) }}</p>
+                    <p><span class="text-light-txt-muted dark:text-dark-txt-muted">To:</span> {{ $place($d->destination_municipality, $d->destination_barangay, $d->destination_details) }}</p>
+                    <p><span class="text-light-txt-muted dark:text-dark-txt-muted">Trip:</span> {{ $d->tripLabel() }}</p>
+                    <p><span class="text-light-txt-muted dark:text-dark-txt-muted">Passengers:</span> {{ $d->passenger_count }}</p>
+                    @if (filled($d->notes))
+                        <p class="break-words"><span class="text-light-txt-muted dark:text-dark-txt-muted">Your notes:</span> {{ $d->notes }}</p>
+                    @endif
+                </div>
+
+                <div class="rounded-lg bg-light-subtle dark:bg-dark-subtle p-3 sm:p-4 tabular-nums text-sm text-light-txt-body dark:text-dark-txt-body space-y-1">
+                    <div class="flex items-center justify-between"><span>Total price</span><span>₱{{ number_format($dTotal, 2) }}</span></div>
+                    <div class="flex items-center justify-between"><span>Paid online</span><span>₱{{ number_format($dFirst, 2) }}</span></div>
+                    <div class="flex items-center justify-between pt-2 mt-1 border-t border-light-bd-default dark:border-dark-bd-default font-bold text-light-txt-primary dark:text-dark-txt-primary">
+                        <span>Cash to the operator on the trip</span><span>₱{{ number_format(max(0, $dTotal - $dFirst), 2) }}</span>
+                    </div>
+                </div>
+
+                <div class="text-sm text-light-txt-body dark:text-dark-txt-body">
+                    <p>
+                        Operator: <strong>{{ $d->vehicle->user?->name ?? '—' }}</strong>
+                        @if (filled($d->vehicle->user?->phone_number))
+                            · {{ $d->vehicle->user->phone_number }}
+                        @endif
+                    </p>
+                    @if (filled($d->vehicle->driver_name))
+                        <p>Driver: <strong>{{ $d->vehicle->driver_name }}</strong></p>
+                    @endif
+                </div>
+
+                <div class="flex justify-end pt-2 border-t border-light-bd-default dark:border-dark-bd-default">
+                    <flux:modal.close>
+                        <flux:button type="button" variant="ghost" class="w-full sm:w-auto justify-center font-secondary">Close</flux:button>
+                    </flux:modal.close>
                 </div>
             </div>
         @endif

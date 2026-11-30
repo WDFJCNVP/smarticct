@@ -417,11 +417,7 @@ class RentalNotifier
 
     private function when(RentalRequest $r): string
     {
-        $fmt = fn (Carbon $d) => $d->format($d->isCurrentYear() ? 'M d, g:i A' : 'M d, Y g:i A');
-
-        return $r->trip_start_at->isSameDay($r->trip_end_at)
-            ? $fmt($r->trip_start_at) . ' – ' . $r->trip_end_at->format('g:i A')
-            : $fmt($r->trip_start_at) . ' – ' . $fmt($r->trip_end_at);
+        return $r->tripLabel();
     }
 
     private function passenger(RentalRequest $r): string
@@ -456,6 +452,7 @@ class RentalNotifier
             'destination'       => $this->place($r->destination_municipality, $r->destination_barangay, $r->destination_details),
             'trip_start'        => $r->trip_start_at->toDateTimeString(),
             'trip_end'          => $r->trip_end_at->toDateTimeString(),
+            'whole_day'         => (bool) $r->whole_day,
             'passenger_count'   => $r->passenger_count,
             'down_payment'      => $r->quoted_first_payment ?? $r->down_payment_amount,
             'full_payment'      => $r->quoted_total,

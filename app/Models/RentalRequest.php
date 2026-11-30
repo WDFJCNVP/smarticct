@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOneThrough;
+use Illuminate\Support\Carbon;
 
 class RentalRequest extends Model
 {
@@ -26,6 +27,7 @@ class RentalRequest extends Model
         'destination_details',
         'trip_start_at',
         'trip_end_at',
+        'whole_day',
         'passenger_count',
         'notes',
         'status',
@@ -52,6 +54,7 @@ class RentalRequest extends Model
             'passenger_count' => 'integer',
             'trip_start_at' => 'datetime',
             'trip_end_at' => 'datetime',
+            'whole_day' => 'boolean',
             'respond_by' => 'datetime',
             'quoted_at' => 'datetime',
             'quote_expires_at' => 'datetime',
@@ -61,6 +64,29 @@ class RentalRequest extends Model
             'completed_at' => 'datetime',
             'cancelled_at' => 'datetime',
         ];
+    }
+
+    /**
+     * One readable line for the trip, used by every page and notification:
+     *   whole day  -> "Dec 05 · Whole day"  /  "Dec 05 – Dec 07 · Whole day"
+     *   with times -> "Dec 05, 8:00 AM – 5:00 PM"  /  "Dec 05, 8:00 AM – Dec 07, 5:00 PM"
+     */
+    public function tripLabel(): string
+    {
+        $start = $this->trip_start_at;
+        $end   = $this->trip_end_at;
+
+        if ($this->whole_day) {
+            $day = fn (Carbon $d) => $d->format($d->isCurrentYear() ? 'M d' : 'M d, Y');
+
+            return ($start->isSameDay($end) ? $day($start) : $day($start) . ' – ' . $day($end)) . ' · Whole day';
+        }
+
+        $full = fn (Carbon $d) => $d->format($d->isCurrentYear() ? 'M d, g:i A' : 'M d, Y g:i A');
+
+        return $start->isSameDay($end)
+            ? $full($start) . ' – ' . $end->format('g:i A')
+            : $full($start) . ' – ' . $full($end);
     }
 
     /**

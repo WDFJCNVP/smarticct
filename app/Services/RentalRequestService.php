@@ -33,6 +33,13 @@ class RentalRequestService
     /** How long a passenger has to pay the first payment after accepting a quote. */
     public const HOLD_HOURS = 24;
 
+    /** Shown when a passenger is at the open-request limit (button click and server check). */
+    public static function limitMessage(): string
+    {
+        return 'You cannot send another request because you already have '
+            . self::MAX_OPEN_REQUESTS . ' existing requests that are not complete.';
+    }
+
     public function __construct(private readonly RentalCheckoutService $checkout)
     {
     }
@@ -42,7 +49,7 @@ class RentalRequestService
      *
      * @param  array{pickup_municipality:string, pickup_barangay:?string, pickup_details:string,
      *               destination_municipality:string, destination_barangay:?string, destination_details:string,
-     *               trip_start_at:string, trip_end_at:string, passenger_count:int, notes:?string}  $data
+     *               trip_start_at:string, trip_end_at:string, whole_day?:bool, passenger_count:int, notes:?string}  $data
      *
      * @throws DomainException with a message that is safe to show to the passenger
      */
@@ -56,8 +63,20 @@ class RentalRequestService
             throw new DomainException('You cannot rent your own vehicle.');
         }
 
+        $wholeDay = (bool) ($data['whole_day'] ?? false);
+
         $start = Carbon::parse($data['trip_start_at']);
         $end   = Carbon::parse($data['trip_end_at']);
+
+        if ($wholeDay) {
+            // No time of day: the trip covers the first day from 00:00 to the last day at 23:59:59.
+            $start = $start->copy()->startOfDay();
+            $end   = $end->copy()->setTime(23, 59, 59);
+
+            if ($start->lessThan(today()->addDay())) {
+                throw new DomainException('A whole-day trip must start tomorrow or later.');
+            }
+        }
 
         if ($start->isPast()) {
             throw new DomainException('The trip must start in the future.');
@@ -71,7 +90,7 @@ class RentalRequestService
             throw new DomainException('A single request can cover at most ' . self::MAX_TRIP_DAYS . ' days.');
         }
 
-        return DB::transaction(function () use ($passenger, $vehicle, $rateId, $data, $start, $end) {
+        return DB::transaction(function () use ($passenger, $vehicle, $rateId, $data, $start, $end, $wholeDay) {
             // Lock the vehicle row so the checks below see a consistent picture.
             $locked = Vehicle::whereKey($vehicle->id)->lockForUpdate()->firstOrFail();
 
@@ -103,14 +122,10 @@ class RentalRequestService
                 throw new DomainException('This vehicle is already booked or on hold for those dates. Please choose other dates.');
             }
 
-            $open = [
-                RentalRequestStatus::Pending->value,
-                RentalRequestStatus::Quoted->value,
-                RentalRequestStatus::AwaitingPayment->value,
-            ];
+            $open = RentalRequestStatus::openValues();
 
             if (RentalRequest::forPassenger($passenger)->whereIn('status', $open)->count() >= self::MAX_OPEN_REQUESTS) {
-                throw new DomainException('You already have ' . self::MAX_OPEN_REQUESTS . ' open requests. Wait for a reply or cancel one first.');
+                throw new DomainException(self::limitMessage());
             }
 
             $duplicate = RentalRequest::forPassenger($passenger)
@@ -147,6 +162,7 @@ class RentalRequestService
 
                 'trip_start_at'   => $start,
                 'trip_end_at'     => $end,
+                'whole_day'       => $wholeDay,
                 'passenger_count' => (int) $data['passenger_count'],
                 'notes'           => filled($data['notes'] ?? null) ? trim($data['notes']) : null,
 

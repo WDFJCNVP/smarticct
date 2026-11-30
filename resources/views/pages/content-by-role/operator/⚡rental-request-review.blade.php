@@ -268,13 +268,18 @@ new #[Layout('layouts.operator-layout')] class extends Component
 
                     <div>
                         <span class="block text-[10px] sm:text-xs text-light-txt-muted dark:text-dark-txt-muted uppercase tracking-wider mb-0.5">Trip start</span>
-                        <span class="text-sm font-medium text-light-txt-body dark:text-dark-txt-body">{{ $r->trip_start_at->format('M d, Y · g:i A') }}</span>
+                        <span class="text-sm font-medium text-light-txt-body dark:text-dark-txt-body">{{ $r->trip_start_at->format($r->whole_day ? 'M d, Y' : 'M d, Y · g:i A') }}</span>
                     </div>
 
                     <div>
                         <span class="block text-[10px] sm:text-xs text-light-txt-muted dark:text-dark-txt-muted uppercase tracking-wider mb-0.5">Trip end</span>
-                        <span class="text-sm font-medium text-light-txt-body dark:text-dark-txt-body">{{ $r->trip_end_at->format('M d, Y · g:i A') }}</span>
-                        <span class="block text-xs text-light-txt-muted dark:text-dark-txt-muted">{{ $r->trip_start_at->diffForHumans($r->trip_end_at, true) }} in total</span>
+                        <span class="text-sm font-medium text-light-txt-body dark:text-dark-txt-body">{{ $r->trip_end_at->format($r->whole_day ? 'M d, Y' : 'M d, Y · g:i A') }}</span>
+                        @if ($r->whole_day)
+                            @php $days = (int) round($r->trip_start_at->copy()->startOfDay()->diffInDays($r->trip_end_at->copy()->startOfDay())) + 1; @endphp
+                            <span class="block text-xs text-light-txt-muted dark:text-dark-txt-muted">Whole day · {{ $days }} {{ $days === 1 ? 'day' : 'days' }} in total</span>
+                        @else
+                            <span class="block text-xs text-light-txt-muted dark:text-dark-txt-muted">{{ $r->trip_start_at->diffForHumans($r->trip_end_at, true) }} in total</span>
+                        @endif
                     </div>
 
                     <div>

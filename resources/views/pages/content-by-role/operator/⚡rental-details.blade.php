@@ -411,7 +411,13 @@ new #[Layout('layouts.operator-layout')] class extends Component
 
                             <flux:table.cell align="center" class="hidden sm:table-cell px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-timestamp text-light-txt-muted dark:text-dark-txt-muted">
                                 {{ $request->trip_start_at->format('M d, Y') }}
-                                <span class="block text-xs">{{ $request->trip_start_at->format('g:i A') }} – {{ $request->trip_end_at->format($request->trip_end_at->isSameDay($request->trip_start_at) ? 'g:i A' : 'M d, g:i A') }}</span>
+                                @if ($request->whole_day)
+                                    <span class="block text-xs">
+                                        {{ $request->trip_end_at->isSameDay($request->trip_start_at) ? 'Whole day' : 'to ' . $request->trip_end_at->format('M d, Y') . ' · Whole day' }}
+                                    </span>
+                                @else
+                                    <span class="block text-xs">{{ $request->trip_start_at->format('g:i A') }} – {{ $request->trip_end_at->format($request->trip_end_at->isSameDay($request->trip_start_at) ? 'g:i A' : 'M d, g:i A') }}</span>
+                                @endif
                             </flux:table.cell>
 
                             <flux:table.cell align="center" class="hidden sm:table-cell px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-table-row text-light-txt-body dark:text-dark-txt-body tabular-nums">

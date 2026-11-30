@@ -29,6 +29,16 @@ enum RentalRequestStatus: string
         };
     }
 
+    /** Statuses that count toward a passenger's open-request limit (not complete yet). */
+    public static function openValues(): array
+    {
+        return [
+            self::Pending->value,
+            self::Quoted->value,
+            self::AwaitingPayment->value,
+        ];
+    }
+
     /** Statuses where nothing more can happen. */
     public function isFinal(): bool
     {

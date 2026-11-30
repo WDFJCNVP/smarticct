@@ -32,6 +32,7 @@ new #[Layout('layouts.commuter-layout')] class extends Component
     public string $destinationDetails = '';
     public string $tripStartAt = '';
     public string $tripEndAt = '';
+    public bool $wholeDay = false;
     public string $passengerCount = '';
     public string $notes = '';
 
@@ -170,6 +171,42 @@ new #[Layout('layouts.commuter-layout')] class extends Component
             ->count();
     }
 
+    /** Requests that are not complete yet (pending, quoted, awaiting payment). Same rule as the service. */
+    #[Computed]
+    public function openRequestCount(): int
+    {
+        return RentalRequest::forPassenger(auth()->user())
+            ->whereIn('status', RentalRequestStatus::openValues())
+            ->count();
+    }
+
+    #[Computed]
+    public function atLimit(): bool
+    {
+        return $this->openRequestCount >= RentalRequestService::MAX_OPEN_REQUESTS;
+    }
+
+    /** "Send Request" button: opens the form, or shows the red limit message instead. */
+    public function openRequestForm(): void
+    {
+        if ($this->atLimit) {
+            $this->limitToast();
+            return;
+        }
+
+        Flux::modal('send-request')->show();
+    }
+
+    private function limitToast(): void
+    {
+        Flux::toast(
+            variant: 'danger',
+            heading: 'Request limit reached',
+            duration: 6000,
+            text: RentalRequestService::limitMessage(),
+        );
+    }
+
     public function selectVehicle(int $id): void
     {
         // Only vehicles that are actually listed can be selected.
@@ -196,6 +233,7 @@ new #[Layout('layouts.commuter-layout')] class extends Component
             'destinationDetails'      => ['required', 'string', 'max:255'],
             'tripStartAt'             => ['required', 'date', 'after:now'],
             'tripEndAt'               => ['required', 'date', 'after:tripStartAt'],
+            'wholeDay'                => ['boolean'],
             'passengerCount'          => ['required', 'integer', 'min:1', 'max:' . ($this->selected?->total_seats ?? 1)],
             'notes'                   => ['nullable', 'string', 'max:500'],
         ];
@@ -224,6 +262,12 @@ new #[Layout('layouts.commuter-layout')] class extends Component
             return;
         }
 
+        if ($this->atLimit) {
+            Flux::modal('send-request')->close();
+            $this->limitToast();
+            return;
+        }
+
         $this->validate();
 
         try {
@@ -236,6 +280,7 @@ new #[Layout('layouts.commuter-layout')] class extends Component
                 'destination_details'      => $this->destinationDetails,
                 'trip_start_at'            => $this->tripStartAt,
                 'trip_end_at'              => $this->tripEndAt,
+                'whole_day'                => $this->wholeDay,
                 'passenger_count'          => (int) $this->passengerCount,
                 'notes'                    => $this->notes,
             ]);
@@ -244,6 +289,9 @@ new #[Layout('layouts.commuter-layout')] class extends Component
             $this->addError('form', $e->getMessage());
             return;
         }
+
+        // Recount: this request may have just reached the limit.
+        unset($this->openRequestCount, $this->atLimit);
 
         try {
             $notifier->newRequest($rentalRequest);
@@ -270,7 +318,7 @@ new #[Layout('layouts.commuter-layout')] class extends Component
         $this->reset([
             'rateId', 'pickupMunicipality', 'pickupBarangay', 'pickupDetails',
             'destinationMunicipality', 'destinationBarangay', 'destinationDetails',
-            'tripStartAt', 'tripEndAt', 'passengerCount', 'notes',
+            'tripStartAt', 'tripEndAt', 'wholeDay', 'passengerCount', 'notes',
         ]);
 
         $this->resetValidation();
@@ -527,11 +575,16 @@ new #[Layout('layouts.commuter-layout')] class extends Component
                             <p>3. Accept the price, then pay the first payment online to confirm. The balance is paid in cash.</p>
                         </div>
 
-                        <flux:modal.trigger name="send-request">
-                            <flux:button variant="primary" class="w-full justify-center font-secondary">
-                                Send Request
-                            </flux:button>
-                        </flux:modal.trigger>
+                        <flux:button
+                            type="button"
+                            wire:click="openRequestForm"
+                            wire:loading.attr="disabled"
+                            wire:target="openRequestForm"
+                            variant="primary"
+                            class="w-full justify-center font-secondary"
+                        >
+                            Send Request
+                        </flux:button>
                     </div>
                 @else
                     <div class="flex flex-col items-center justify-center py-10 gap-2 text-center">
@@ -618,6 +671,8 @@ new #[Layout('layouts.commuter-layout')] class extends Component
                                 end: null,
                                 startTime: '08:00',
                                 endTime: '17:00',
+                                wholeDay: false,
+                                picking: false,
                                 year: new Date().getFullYear(),
                                 month: new Date().getMonth(),
                                 warn: '',
@@ -628,7 +683,8 @@ new #[Layout('layouts.commuter-layout')] class extends Component
                                         const last = this.parse(r.end);
                                         while (d <= last) { this.blockedSet.add(this.fmt(d)); d.setDate(d.getDate() + 1); }
                                     });
-                                    this.$wire.$watch('tripStartAt', v => { if (!v) { this.start = null; this.end = null; this.warn = ''; } });
+                                    this.$wire.$watch('tripStartAt', v => { if (!v) { this.start = null; this.end = null; this.picking = false; this.warn = ''; } });
+                                    this.$wire.$watch('wholeDay', v => { this.wholeDay = !!v; });
                                 },
                                 pad(n) { return String(n).padStart(2, '0'); },
                                 fmt(d) { return d.getFullYear() + '-' + this.pad(d.getMonth() + 1) + '-' + this.pad(d.getDate()); },
@@ -646,7 +702,8 @@ new #[Layout('layouts.commuter-layout')] class extends Component
                                 next() { this.month++; if (this.month > 11) { this.month = 0; this.year++; } },
                                 isPast(k) { return k < this.today; },
                                 isBlocked(k) { return this.blockedSet.has(k); },
-                                isDisabled(k) { return this.isPast(k) || this.isBlocked(k); },
+                                isTodayLocked(k) { return this.wholeDay && k === this.today; },
+                                isDisabled(k) { return this.isPast(k) || this.isBlocked(k) || this.isTodayLocked(k); },
                                 hasBlockedBetween(a, b) {
                                     let d = this.parse(a); const last = this.parse(b);
                                     while (d <= last) { if (this.isBlocked(this.fmt(d))) return true; d.setDate(d.getDate() + 1); }
@@ -656,29 +713,41 @@ new #[Layout('layouts.commuter-layout')] class extends Component
                                 pick(k) {
                                     if (this.isDisabled(k)) return;
                                     this.warn = '';
-                                    if (!this.start || this.end) { this.start = k; this.end = null; }
-                                    else if (k < this.start) { this.start = k; }
+                                    if (!this.start || !this.picking) {
+                                        // First tap = a 1-day trip. Tap a later day to extend it.
+                                        this.start = k; this.end = k; this.picking = true;
+                                    }
+                                    else if (k < this.start) { this.start = k; this.end = k; }
                                     else if (this.hasBlockedBetween(this.start, k)) {
                                         this.warn = 'Some days in that range are already booked. Pick dates that do not include them.';
-                                        this.start = k; this.end = null;
+                                        this.start = k; this.end = k;
                                     }
-                                    else { this.end = k; }
+                                    else { this.end = k; this.picking = false; }
                                     this.sync();
                                 },
                                 sync() {
-                                    this.$wire.tripStartAt = this.start ? this.start + 'T' + this.startTime : '';
-                                    this.$wire.tripEndAt = this.end ? this.end + 'T' + this.endTime : '';
+                                    const st = this.wholeDay ? '00:00' : this.startTime;
+                                    const et = this.wholeDay ? '23:59' : this.endTime;
+                                    this.$wire.tripStartAt = this.start ? this.start + 'T' + st : '';
+                                    this.$wire.tripEndAt = this.end ? this.end + 'T' + et : '';
+                                    this.$wire.wholeDay = this.wholeDay;
                                 },
-                                clear() { this.start = null; this.end = null; this.warn = ''; this.sync(); },
+                                toggleWholeDay() {
+                                    // A whole-day trip cannot start today, so drop dates that start today.
+                                    if (this.wholeDay && this.start === this.today) { this.clear(); return; }
+                                    this.sync();
+                                },
+                                clear() { this.start = null; this.end = null; this.picking = false; this.warn = ''; this.sync(); },
                                 label(k) { const d = this.parse(k); return this.months[d.getMonth()].slice(0, 3) + ' ' + d.getDate() + ', ' + d.getFullYear(); },
                                 get summary() {
-                                    if (!this.start) return 'Select your trip start date';
-                                    if (!this.end) return this.label(this.start) + ' → select end date (tap the same day for a 1-day trip)';
+                                    if (!this.start) return 'Tap a date. Tap a later date too if the trip is more than one day.';
                                     const n = Math.round((this.parse(this.end) - this.parse(this.start)) / 86400000) + 1;
-                                    return this.label(this.start) + ' → ' + this.label(this.end) + ' · ' + n + (n === 1 ? ' day' : ' days');
+                                    const range = n === 1 ? this.label(this.start) : this.label(this.start) + ' → ' + this.label(this.end);
+                                    return range + ' · ' + n + (n === 1 ? ' day' : ' days') + (this.wholeDay ? ' · Whole day' : '')
+                                        + (this.picking ? ' (tap a later date to extend the trip)' : '');
                                 },
                                 dayClass(k) {
-                                    if (this.isPast(k)) return 'text-zinc-300 dark:text-zinc-600 cursor-not-allowed';
+                                    if (this.isPast(k) || this.isTodayLocked(k)) return 'text-zinc-300 dark:text-zinc-600 cursor-not-allowed';
                                     if (this.isBlocked(k)) return 'bg-red-50 text-red-400 line-through decoration-red-300 cursor-not-allowed dark:bg-red-500/10 dark:text-red-400/70 dark:decoration-red-500/40';
                                     if (k === this.start || k === this.end) return 'bg-primary text-white font-semibold shadow-sm';
                                     if (this.inRange(k)) return 'bg-primary/10 text-primary dark:bg-primary/25 dark:text-white rounded-none';
@@ -744,10 +813,12 @@ new #[Layout('layouts.commuter-layout')] class extends Component
                             <p class="text-sm text-light-txt-body dark:text-dark-txt-body" x-text="summary"></p>
                             <p x-show="warn" x-cloak x-text="warn" class="text-sm text-danger dark:text-dark-danger"></p>
 
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <flux:input type="time" label="Start time" x-model="startTime" x-on:change="sync()" />
-                                <flux:input type="time" label="End time" x-model="endTime" x-on:change="sync()" />
-                            </div>
+                            <flux:checkbox
+                                label="Whole day"
+                                description="Checked: the vehicle is reserved for the full day(s). Unchecked: standard hours, 8:00 AM to 5:00 PM."
+                                x-model="wholeDay"
+                                x-on:change="$nextTick(() => toggleWholeDay())"
+                            />
 
                             <flux:error name="tripStartAt" />
                             <flux:error name="tripEndAt" />
