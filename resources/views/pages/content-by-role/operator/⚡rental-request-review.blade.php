@@ -176,6 +176,37 @@ new #[Layout('layouts.operator-layout')] class extends Component
             text: 'The passenger will see that you declined.',
         );
     }
+
+    /** The trip is done and the balance was collected: mark the booking as finished (Completed). */
+    public function finish(RentalRequestService $service, RentalNotifier $notifier): void
+    {
+        try {
+            $updated = $service->complete($this->rentalRequest, auth()->user());
+        } catch (\DomainException $e) {
+            $this->rentalRequest->refresh();
+            $this->addError('form', $e->getMessage());
+            return;
+        }
+
+        try {
+            $notifier->bookingCompleted($updated);
+        } catch (\Throwable $e) {
+            Log::error('Booking finished notification failed', [
+                'request_id' => $updated->id,
+                'error'      => $e->getMessage(),
+            ]);
+        }
+
+        $this->rentalRequest = $updated->load(['vehicle', 'passenger.userStatus']);
+        Flux::modal('finish-booking')->close();
+
+        Flux::toast(
+            variant: 'success',
+            heading: 'Booking finished',
+            duration: 4000,
+            text: 'The booking is now marked as completed.',
+        );
+    }
 };
 ?>
 
@@ -414,6 +445,32 @@ new #[Layout('layouts.operator-layout')] class extends Component
                         </x-text>
                     </div>
 
+                {{-- ---------- CONFIRMED ---------- --}}
+                @elseif ($r->status === \App\Enums\RentalRequestStatus::Confirmed)
+                    <x-heading class="!font-primary !font-bold !text-light-txt-primary dark:!text-dark-txt-primary mb-3" style="font-size: var(--text-section-heading)">
+                        Booking confirmed
+                    </x-heading>
+                    <div class="space-y-3">
+                        <div class="grid grid-cols-2 gap-3 text-sm">
+                            <div>
+                                <span class="block text-[10px] text-light-txt-muted dark:text-dark-txt-muted uppercase tracking-wider mb-0.5">Paid online</span>
+                                <span class="font-medium text-light-txt-body dark:text-dark-txt-body tabular-nums">₱{{ number_format($firstPay, 2) }}</span>
+                            </div>
+                            <div>
+                                <span class="block text-[10px] text-light-txt-muted dark:text-dark-txt-muted uppercase tracking-wider mb-0.5">Cash on the trip</span>
+                                <span class="font-medium text-light-txt-body dark:text-dark-txt-body tabular-nums">₱{{ number_format(max(0, (float) $r->quoted_total - $firstPay), 2) }}</span>
+                            </div>
+                        </div>
+                        <x-text class="text-xs text-light-txt-muted dark:text-dark-txt-muted">
+                            The passenger paid the down payment. When the trip is done and you received the balance, mark this booking as finished.
+                        </x-text>
+                        <flux:modal.trigger name="finish-booking">
+                            <flux:button variant="primary" class="w-full justify-center font-secondary">
+                                Finished Booking
+                            </flux:button>
+                        </flux:modal.trigger>
+                    </div>
+
                 {{-- ---------- EVERYTHING ELSE ---------- --}}
                 @else
                     <x-heading class="!font-primary !font-bold !text-light-txt-primary dark:!text-dark-txt-primary mb-3" style="font-size: var(--text-section-heading)">
@@ -424,6 +481,10 @@ new #[Layout('layouts.operator-layout')] class extends Component
 
                         @if (filled($r->status_reason))
                             <p class="break-words">{{ $r->status_reason }}</p>
+                        @endif
+
+                        @if ($r->completed_at)
+                            <p>Finished {{ $r->completed_at->format('M d, Y · g:i A') }} ({{ $r->completed_at->diffForHumans() }})</p>
                         @endif
 
                         @if ($r->quoted_total !== null)
@@ -515,6 +576,41 @@ new #[Layout('layouts.operator-layout')] class extends Component
                     </flux:modal.close>
                     <flux:button type="submit" variant="danger" wire:loading.attr="disabled" wire:target="decline" class="w-full sm:w-auto justify-center font-secondary">
                         Decline request
+                    </flux:button>
+                </div>
+            </form>
+        </flux:modal>
+    @endif
+
+    {{-- ===================== FINISH BOOKING MODAL ===================== --}}
+    @if ($r->status === \App\Enums\RentalRequestStatus::Confirmed)
+        <flux:modal name="finish-booking" class="w-[calc(100%-2rem)] sm:max-w-md mx-auto rounded-xl">
+            <form wire:submit="finish" class="flex flex-col gap-4 p-1">
+                <div>
+                    <flux:heading size="xl" class="!font-primary !font-bold text-light-txt-primary dark:text-dark-txt-primary">Finish this booking?</flux:heading>
+                    <flux:text class="mt-1 font-secondary text-sm text-light-txt-muted dark:text-dark-txt-muted">
+                        This means the trip is done and you received the balance of
+                        <strong>₱{{ number_format(max(0, (float) $r->quoted_total - $firstPay), 2) }}</strong> in cash.
+                        The booking will be marked as Completed and the passenger will be told. This cannot be undone.
+                    </flux:text>
+                </div>
+
+                @if ($r->trip_start_at->isFuture())
+                    <div class="rounded-lg border border-warning/40 bg-warning/10 dark:bg-dark-warning/10 p-3 text-sm text-light-txt-body dark:text-dark-txt-body">
+                        The trip has not started yet ({{ $r->tripLabel() }}). Finish it only if the trip is really over.
+                    </div>
+                @endif
+
+                @error('form')
+                    <div class="rounded-lg border border-danger/40 bg-danger/10 dark:bg-dark-danger/10 p-3 text-sm text-danger dark:text-dark-danger">{{ $message }}</div>
+                @enderror
+
+                <div class="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2 border-t border-light-bd-default dark:border-dark-bd-default">
+                    <flux:modal.close>
+                        <flux:button type="button" variant="ghost" class="w-full sm:w-auto justify-center font-secondary">Not yet</flux:button>
+                    </flux:modal.close>
+                    <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="finish" class="w-full sm:w-auto justify-center font-secondary">
+                        Finished Booking
                     </flux:button>
                 </div>
             </form>

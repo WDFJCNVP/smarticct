@@ -412,6 +412,36 @@ class RentalRequestService
         return $result->fresh();
     }
 
+    /**
+     * The operator finishes a confirmed booking: the trip is done and the balance was collected.
+     * The request becomes Completed.
+     *
+     * @throws DomainException with a message that is safe to show to the operator
+     */
+    public function complete(RentalRequest $request, User $operator): RentalRequest
+    {
+        $result = DB::transaction(function () use ($request, $operator) {
+            $locked = RentalRequest::whereKey($request->id)->lockForUpdate()->with('vehicle')->firstOrFail();
+
+            if ($locked->vehicle->user_id !== $operator->id) {
+                throw new DomainException('You cannot finish this booking.');
+            }
+
+            if ($locked->status !== RentalRequestStatus::Confirmed) {
+                throw new DomainException('Only a confirmed booking can be marked as finished.');
+            }
+
+            $locked->update([
+                'status'       => RentalRequestStatus::Completed,
+                'completed_at' => now(),
+            ]);
+
+            return $locked;
+        });
+
+        return $result->fresh();
+    }
+
     private function lockForPassenger(int $requestId, User $passenger): RentalRequest
     {
         $locked = RentalRequest::whereKey($requestId)->lockForUpdate()->firstOrFail();

@@ -200,6 +200,26 @@ class RentalNotifier
         );
     }
 
+    /** The operator marked a confirmed booking as finished. */
+    public function bookingCompleted(RentalRequest $r): void
+    {
+        $r = $this->prepare($r);
+
+        $this->send(
+            [$r->passenger_id],
+            'Booking finished',
+            $this->compose(
+                'The operator marked your booking as finished. Thank you for renting with us.',
+                [
+                    ...$this->common($r),
+                    'Operator'     => $this->operator($r),
+                    'Full payment' => Peso::format($r->quoted_total),
+                ],
+            ),
+            $this->meta($r, 'booking_completed'),
+        );
+    }
+
     /** Money arrived but the booking could not be confirmed. An admin must look at it. */
     public function needsReview(RentalRequest $r, float|int|string|null $amount, string $problem): void
     {
