@@ -431,6 +431,10 @@ class RentalRequestService
                 throw new DomainException('Only a confirmed booking can be marked as finished.');
             }
 
+            if ($locked->trip_start_at->isFuture()) {
+                throw new DomainException('This booking cannot be finished before the trip starts on ' . $locked->trip_start_at->format($locked->whole_day ? 'M d, Y' : 'M d, Y g:i A') . '.');
+            }
+
             $locked->update([
                 'status'       => RentalRequestStatus::Completed,
                 'completed_at' => now(),

@@ -597,7 +597,7 @@ new #[Layout('layouts.operator-layout')] class extends Component
 
                 @if ($r->trip_start_at->isFuture())
                     <div class="rounded-lg border border-warning/40 bg-warning/10 dark:bg-dark-warning/10 p-3 text-sm text-light-txt-body dark:text-dark-txt-body">
-                        The trip has not started yet ({{ $r->tripLabel() }}). Finish it only if the trip is really over.
+                        The trip has not started yet ({{ $r->tripLabel() }}). You can finish this booking once the trip starts.
                     </div>
                 @endif
 
@@ -609,7 +609,14 @@ new #[Layout('layouts.operator-layout')] class extends Component
                     <flux:modal.close>
                         <flux:button type="button" variant="ghost" class="w-full sm:w-auto justify-center font-secondary">Not yet</flux:button>
                     </flux:modal.close>
-                    <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="finish" class="w-full sm:w-auto justify-center font-secondary">
+                    <flux:button
+                        type="submit"
+                        variant="primary"
+                        :disabled="$r->trip_start_at->isFuture()"
+                        wire:loading.attr="disabled"
+                        wire:target="finish"
+                        class="w-full sm:w-auto justify-center font-secondary"
+                    >
                         Finished Booking
                     </flux:button>
                 </div>
