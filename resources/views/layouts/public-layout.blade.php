@@ -37,7 +37,7 @@
         <flux:navbar.item href="/" wire:navigate>Explore</flux:navbar.item>
         <flux:navbar.item href="{{ route('route') }}" wire:navigate>Routes</flux:navbar.item>
         <flux:navbar.item href="{{ route('live.queue') }}" wire:navigate>Queue</flux:navbar.item>
-        <flux:navbar.item href="{{ route('feed') }}" wire:navigate>Feed</flux:navbar.item>
+        <!-- <flux:navbar.item href="{{ route('feed') }}" wire:navigate>Feed</flux:navbar.item> -->
         <flux:navbar.item href="{{ route('help.center') }}" wire:navigate>Help</flux:navbar.item>
     </flux:navbar>
 
