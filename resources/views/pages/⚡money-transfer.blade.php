@@ -28,6 +28,7 @@ new class extends Component
     #[Locked] public ?string $pendingReference = null;
     #[Locked] public ?string $resultStatus = null;     // null | 'success' | 'failed'
     #[Locked] public ?string $resultReference = null;  // shown on the result screen
+    #[Locked] public bool $resultRevealed = false;     // false = result known, still showing spinner
 
     public string $withdrawAmount = '';
     public string $provider = 'instapay'; // defaults to instant
@@ -138,7 +139,8 @@ new class extends Component
 
     public function submitWithdrawal()
     {
-        if ($this->awaitingResult) {
+        // Never allow a second submit while waiting or while a result is on screen.
+        if ($this->awaitingResult || $this->resultStatus !== null) {
             return;
         }
 
@@ -247,6 +249,7 @@ new class extends Component
             // Show the failed result screen now instead of waiting.
             $this->resultStatus    = 'failed';
             $this->resultReference = $transaction->reference_no;
+            $this->resultRevealed  = true;
             return;
         }
 
@@ -290,6 +293,15 @@ new class extends Component
         $this->pendingReference = null;
         $this->resultReference  = $transaction->reference_no;
         $this->resultStatus     = $transaction->status === 'success' ? 'success' : 'failed';
+        $this->resultRevealed   = false; // the spinner stays ~5s, then revealResult() is called
+    }
+
+    /** Called by the 5-second timer in the modal after the webhook result arrives. */
+    public function revealResult(): void
+    {
+        if ($this->resultStatus !== null) {
+            $this->resultRevealed = true;
+        }
     }
 
     /** "Try again" on the failed screen: close the modal, keep the form values. */
@@ -297,6 +309,7 @@ new class extends Component
     {
         $this->resultStatus    = null;
         $this->resultReference = null;
+        $this->resultRevealed  = false;
     }
 
     /** "Back to dashboard" on the success screen. */
@@ -438,80 +451,102 @@ new class extends Component
     </div>
     </div>
 
-    {{-- Full-page transaction modal: processing -> success / failed --}}
-    @php $showOverlay = $awaitingResult || $resultStatus !== null; @endphp
+    {{-- 1) Spinner shown only while the submit request itself is in flight. --}}
     <div
-        @class([
-            'fixed inset-0 z-[100] items-center justify-center bg-black/60 backdrop-blur-sm p-4',
-            'flex'   => $showOverlay,
-            'hidden' => ! $showOverlay,
-        ])
-        role="dialog" aria-modal="true" aria-live="polite"
         wire:loading.flex
         wire:target="submitWithdrawal"
-        @if ($awaitingResult) wire:poll.5s="checkWithdrawalStatus" @endif
-        x-data="{ slow: false, timer: null }"
-        x-init="$wire.$watch('awaitingResult', on => {
-            clearTimeout(timer); slow = false;
-            if (on) timer = setTimeout(() => slow = true, 45000);
-        })"
+        class="hidden fixed inset-0 z-[100] items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+        role="dialog" aria-modal="true"
     >
-        @if ($resultStatus === 'success')
-            {{-- ===== SUCCESS ===== --}}
-            <flux:card class="w-full max-w-sm p-6 text-center space-y-3">
-                <div class="mx-auto flex size-14 items-center justify-center rounded-full bg-green-500/10">
-                    <flux:icon.check-circle class="size-9 text-green-500" />
-                </div>
-                <flux:heading size="lg">Transaction successful</flux:heading>
-                <flux:text size="sm">Your money has been sent to the receiving bank or e-wallet.</flux:text>
-                @if ($resultReference)
-                    <flux:text size="xs">Ref: {{ $resultReference }}</flux:text>
-                @endif
-                <flux:button variant="primary" class="w-full" wire:click="goToDashboard">
-                    Back to dashboard
-                </flux:button>
-            </flux:card>
-
-        @elseif ($resultStatus === 'failed')
-            {{-- ===== FAILED ===== --}}
-            <flux:card class="w-full max-w-sm p-6 text-center space-y-3">
-                <div class="mx-auto flex size-14 items-center justify-center rounded-full bg-danger/10">
-                    <flux:icon.x-circle class="size-9 text-danger" />
-                </div>
-                <flux:heading size="lg">Transaction failed</flux:heading>
-                <flux:text size="sm">
-                    We couldn't complete this transfer. No money was deducted from your balance.
-                    Please check your account details and try again.
-                </flux:text>
-                @if ($resultReference)
-                    <flux:text size="xs">Ref: {{ $resultReference }}</flux:text>
-                @endif
-                <div class="flex flex-col gap-2">
-                    <flux:button variant="primary" class="w-full" wire:click="dismissResult">
-                        Try again
-                    </flux:button>
-                    <flux:button variant="ghost" class="w-full" wire:navigate
-                        :href="auth()->user()->role === 'admin' ? route('admin.dashboard') : route('operator.dashboard')">
-                        Back to dashboard
-                    </flux:button>
-                </div>
-            </flux:card>
-
-        @else
-            {{-- ===== PROCESSING ===== --}}
-            <flux:card class="w-full max-w-sm p-6 text-center space-y-3">
-                <flux:icon.loading class="mx-auto size-10" />
-                <flux:heading size="lg">Processing your transaction…</flux:heading>
-                <flux:text size="sm">Please wait while we process your transaction. Don't close or refresh this page.</flux:text>
-
-                <div x-show="slow" x-cloak class="space-y-2">
-                    <flux:text size="sm">This is taking longer than usual. Your request was sent, so you can check the dashboard for the final status.</flux:text>
-                    <flux:button size="sm" variant="ghost" wire:navigate
-                        :href="auth()->user()->role === 'admin' ? route('admin.dashboard') : route('operator.dashboard')">
-                        Go to dashboard
-                    </flux:button>
-                </div>
-            </flux:card>
-        @endif
+        <flux:card class="w-full max-w-sm p-6 text-center space-y-3">
+            <flux:icon.loading class="mx-auto size-10" />
+            <flux:heading size="lg">Processing your transaction…</flux:heading>
+            <flux:text size="sm">Please wait while we process your transaction. Don't close or refresh this page.</flux:text>
+        </flux:card>
     </div>
+
+    {{-- 2) Full-page modal driven only by server state (no wire:loading / inline styles). --}}
+    @if ($awaitingResult || $resultStatus !== null)
+        <div
+            class="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+            role="dialog" aria-modal="true" aria-live="polite"
+        >
+            {{-- Fallback in case the Echo event is missed. --}}
+            @if ($awaitingResult)
+                <div wire:key="poll" wire:poll.5s="checkWithdrawalStatus"></div>
+            @endif
+
+            {{-- Result is known: keep the spinner 5 more seconds, then reveal it. --}}
+            @if ($resultStatus !== null && ! $resultRevealed)
+                <div wire:key="reveal-timer" x-data x-init="setTimeout(() => $wire.revealResult(), 5000)"></div>
+            @endif
+
+            @if ($resultRevealed && $resultStatus === 'success')
+                {{-- ===== SUCCESS ===== --}}
+                <div wire:key="result-success" class="w-full max-w-sm">
+                    <flux:card class="p-6 text-center space-y-3">
+                        <div class="mx-auto flex size-14 items-center justify-center rounded-full bg-green-500/10">
+                            <flux:icon.check-circle class="size-9 text-green-500" />
+                        </div>
+                        <flux:heading size="lg">Transaction successful</flux:heading>
+                        <flux:text size="sm">Your money has been sent to the receiving bank or e-wallet.</flux:text>
+                        @if ($resultReference)
+                            <flux:text size="xs">Ref: {{ $resultReference }}</flux:text>
+                        @endif
+                        <flux:button variant="primary" class="w-full" wire:click="goToDashboard">
+                            Back to dashboard
+                        </flux:button>
+                    </flux:card>
+                </div>
+
+            @elseif ($resultRevealed && $resultStatus === 'failed')
+                {{-- ===== FAILED ===== --}}
+                <div wire:key="result-failed" class="w-full max-w-sm">
+                    <flux:card class="p-6 text-center space-y-3">
+                        <div class="mx-auto flex size-14 items-center justify-center rounded-full bg-danger/10">
+                            <flux:icon.x-circle class="size-9 text-danger" />
+                        </div>
+                        <flux:heading size="lg">Transaction failed</flux:heading>
+                        <flux:text size="sm">
+                            We couldn't complete this transfer. No money was deducted from your balance.
+                            Please check your account details and try again.
+                        </flux:text>
+                        @if ($resultReference)
+                            <flux:text size="xs">Ref: {{ $resultReference }}</flux:text>
+                        @endif
+                        <div class="flex flex-col gap-2">
+                            <flux:button variant="primary" class="w-full" wire:click="dismissResult">
+                                Try again
+                            </flux:button>
+                            <flux:button variant="ghost" class="w-full" wire:navigate
+                                :href="auth()->user()->role === 'admin' ? route('admin.dashboard') : route('operator.dashboard')">
+                                Back to dashboard
+                            </flux:button>
+                        </div>
+                    </flux:card>
+                </div>
+
+            @else
+                {{-- ===== PROCESSING ===== --}}
+                <div wire:key="processing" class="w-full max-w-sm"
+                     x-data="{ slow: false }" x-init="setTimeout(() => slow = true, 45000)">
+                    <flux:card class="p-6 text-center space-y-3">
+                        <flux:icon.loading class="mx-auto size-10" />
+                        <flux:heading size="lg">Processing your transaction…</flux:heading>
+                        <flux:text size="sm">Please wait while we process your transaction. Don't close or refresh this page.</flux:text>
+
+                        @if ($resultStatus === null)
+                            <div x-show="slow" style="display:none" class="space-y-2">
+                                <flux:text size="sm">This is taking longer than usual. Your request was sent, so you can check the dashboard for the final status.</flux:text>
+                                <flux:button size="sm" variant="ghost" wire:navigate
+                                    :href="auth()->user()->role === 'admin' ? route('admin.dashboard') : route('operator.dashboard')">
+                                    Go to dashboard
+                                </flux:button>
+                            </div>
+                        @endif
+                    </flux:card>
+                </div>
+            @endif
+        </div>
+    @endif
 </div>
