@@ -173,4 +173,13 @@ class User extends Authenticatable
             $user->userStatus()->create(['status' => 'active']);
         });
     }
+
+    public function accessBlockReason(): ?string
+    {
+        if ($this->isDeleted())          return 'deleted';
+        if ($this->isSuspended())        return 'suspended';
+        if ($this->login_blocked_at)     return 'blocked';
+
+        return null;
+    }
 }

@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use App\Models\Card;
 use App\Models\User;
 use App\Models\RouteList;
+use App\Services\AuditLogsService; // adjust the namespace if yours differs
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Http\JsonResponse;
 
@@ -50,17 +51,50 @@ class UserController extends Controller
     public function login(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'email_address' => 'required|string', 
+            'email_address' => 'required|string',
             'password'      => 'required|string',
         ]);
 
-        $user = User::where('email_address', $validated['email_address'])->first();
+        $user = User::with('userStatus')
+            ->where('email_address', $validated['email_address'])
+            ->first();
 
         if (! $user || ! Hash::check($validated['password'], $user->password)) {
             return response()->json([
                 'status'  => 'error',
                 'message' => 'Invalid credentials.',
             ], 401);
+        }
+
+        // Correct password, but the account may not be allowed to use the kiosk.
+        // This runs AFTER the password check so the endpoint can't be used to
+        // discover which emails belong to suspended or blocked accounts.
+        $reason = $user->accessBlockReason();
+
+        if ($reason === 'deleted') {
+            // Deleted accounts look exactly like a wrong login.
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Invalid credentials.',
+            ], 401);
+        }
+
+        if ($reason !== null) {
+            app(AuditLogsService::class)->create([
+                'user_id'  => $user->id,
+                'action'   => 'kiosk_login_denied',
+                'subject'  => "Kiosk login denied ({$reason} account) - {$user->user_code}",
+                'channel'  => 'Kiosk',
+                'metadata' => ['ip_address' => $request->ip(), 'reason' => $reason],
+            ]);
+
+            return response()->json([
+                'status'  => 'error',
+                'code'    => "account_{$reason}",
+                'message' => $reason === 'suspended'
+                    ? 'This account has been suspended. Please visit the terminal office.'
+                    : 'This account has been blocked. Please visit the terminal office.',
+            ], 403);
         }
 
         $card = Card::with('user.vehicles.route_list.operatorTicketRate')
