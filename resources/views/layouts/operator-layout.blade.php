@@ -83,10 +83,6 @@
                         Queueing
                     </x-dashboard.sidebar-menu.sidebar-item>
 
-                    <x-dashboard.sidebar-menu.sidebar-item href="{{ route('operator.transaction') }}" icon="banknotes" wire:navigate>
-                        Transactions
-                    </x-dashboard.sidebar-menu.sidebar-item>
-
                     <x-dashboard.sidebar-menu.sidebar-item href="{{ route('operator.earnings') }}" icon="arrow-trending-up" wire:navigate>
                         Earnings
                     </x-dashboard.sidebar-menu.sidebar-item>

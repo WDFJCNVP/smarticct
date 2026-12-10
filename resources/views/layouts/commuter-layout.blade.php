@@ -82,10 +82,6 @@
                     Travel Record
                 </x-dashboard.sidebar-menu.sidebar-item>
 
-                <x-dashboard.sidebar-menu.sidebar-item href="{{ route('commuter.transaction') }}" icon="banknotes" wire:navigate>
-                    Transactions
-                </x-dashboard.sidebar-menu.sidebar-item>
-
                 <x-dashboard.sidebar-menu.sidebar-item href="{{ route('user.card') }}" icon="credit-card" wire:navigate>
                     Card
                 </x-dashboard.sidebar-menu.sidebar-item>
