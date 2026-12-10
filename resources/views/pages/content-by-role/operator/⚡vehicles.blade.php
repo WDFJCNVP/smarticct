@@ -287,7 +287,7 @@ new #[Layout('layouts.operator-layout')]class extends Component
                             </flux:table.cell>
 
                             <flux:table.cell align="center" class="hidden sm:table-cell px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-timestamp text-light-txt-muted dark:text-dark-txt-muted">
-                                Iriga → {{ $vehicle->route_list->terminal }}
+                                Iriga → {{ $vehicle->routeList?->terminal?->name ?? 'No route (rental)' }}
                             </flux:table.cell>
 
                             <flux:table.cell align="center" class="px-2 md:px-4 py-1.5 md:py-2">
