@@ -3,13 +3,20 @@
 namespace App\Services;
 
 use App\Events\NotificationEvent;
+use App\Mail\OperatorRentalMail;
+use App\Mail\PassengerRentalMail;
+use App\Mail\RentalRequestReceivedMail;
+use App\Mail\VehicleRentalAvailabilityMail;
 use App\Models\Notification;
 use App\Models\RentalRequest;
 use App\Models\User;
+use App\Models\Vehicle;
 use App\Models\UserNotification;
 use App\Support\Peso;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 
 /**
@@ -39,21 +46,55 @@ class RentalNotifier
     {
         $r = $this->prepare($r);
 
+        $lead    = "{$this->passenger($r)} sent you a rental request.";
+        $details = [
+            ...$this->common($r),
+            'Passengers'   => (string) $r->passenger_count,
+            'Down payment' => Peso::format($r->down_payment_amount),
+            ...$this->notesLine($r),
+        ];
+        $closing = $r->respond_by ? 'Please reply by ' . $r->respond_by->format('M d, g:i A') . '.' : null;
+
         $this->send(
             [$this->operatorId($r)],
             'New rental request',
-            $this->compose(
-                "{$this->passenger($r)} sent you a rental request.",
-                [
-                    ...$this->common($r),
-                    'Passengers'   => (string) $r->passenger_count,
-                    'Down payment' => Peso::format($r->down_payment_amount),
-                    ...$this->notesLine($r),
-                ],
-                $r->respond_by ? 'Please reply by ' . $r->respond_by->format('M d, g:i A') . '.' : null,
-            ),
+            $this->compose($lead, $details, $closing),
             $this->meta($r, 'request_sent'),
         );
+
+        $this->emailOperatorOfNewRequest($r, $lead, $details, $closing);
+    }
+
+    /**
+     * Same news, by email, to the operator who owns the vehicle.
+     * Sent right away (one email, no queue worker needed). A mail problem is only logged:
+     * the request and the web notification are already saved.
+     */
+    private function emailOperatorOfNewRequest(RentalRequest $r, string $lead, array $details, ?string $closing): void
+    {
+        try {
+            $operator = $r->vehicle->user;
+            $email    = $operator?->email_address;
+
+            if (! $operator || blank($email) || str_ends_with($email, '@deleted.local')) {
+                return;
+            }
+
+            $url = Route::has('rental-request-review')
+                ? route('rental-request-review', ['rentalRequest' => $r->id])
+                : (Route::has('rental-details') ? route('rental-details', ['vehicle' => $r->vehicle_id]) : null);
+
+            Mail::to($email)->send(new RentalRequestReceivedMail(
+                $operator->name,
+                "New rental request for {$r->vehicle->plate_number}",
+                $lead,
+                $details,
+                $closing,
+                $url,
+            ));
+        } catch (\Throwable $e) {
+            Log::warning('New-request email to operator failed', ['request_id' => $r->id, 'error' => $e->getMessage()]);
+        }
     }
 
     /** 4. The passenger accepted the quote. */
@@ -61,18 +102,16 @@ class RentalNotifier
     {
         $r = $this->prepare($r);
 
-        $this->send(
-            [$this->operatorId($r)],
+        $this->notifyOperator(
+            $r,
             'Quote accepted',
-            $this->compose(
-                "{$this->passenger($r)} accepted your quote.",
-                [
-                    ...$this->common($r),
-                    'Full payment' => Peso::format($r->quoted_total),
-                    'Down payment' => Peso::format($r->quoted_first_payment) . ' (waiting for payment)',
-                ],
-                $r->hold_expires_at ? 'The dates are held until ' . $r->hold_expires_at->format('M d, g:i A') . ' while the down payment is paid.' : null,
-            ),
+            "{$this->passenger($r)} accepted your quote.",
+            [
+                ...$this->common($r),
+                'Full payment' => Peso::format($r->quoted_total),
+                'Down payment' => Peso::format($r->quoted_first_payment) . ' (waiting for payment)',
+            ],
+            $r->hold_expires_at ? 'The dates are held until ' . $r->hold_expires_at->format('M d, g:i A') . ' while the down payment is paid.' : null,
             $this->meta($r, 'quote_accepted'),
         );
     }
@@ -82,14 +121,12 @@ class RentalNotifier
     {
         $r = $this->prepare($r);
 
-        $this->send(
-            [$this->operatorId($r)],
+        $this->notifyOperator(
+            $r,
             'Quote declined',
-            $this->compose(
-                "{$this->passenger($r)} declined your quote.",
-                [...$this->common($r), 'Full payment' => Peso::format($r->quoted_total)],
-                'The request is closed.',
-            ),
+            "{$this->passenger($r)} declined your quote.",
+            [...$this->common($r), 'Full payment' => Peso::format($r->quoted_total)],
+            'The request is closed.',
             $this->meta($r, 'quote_declined'),
         );
     }
@@ -99,14 +136,12 @@ class RentalNotifier
     {
         $r = $this->prepare($r);
 
-        $this->send(
-            [$this->operatorId($r)],
+        $this->notifyOperator(
+            $r,
             'Request cancelled',
-            $this->compose(
-                "{$this->passenger($r)} cancelled the request.",
-                $this->common($r),
-                $heldDates ? 'The dates that were held are free again.' : null,
-            ),
+            "{$this->passenger($r)} cancelled the request.",
+            $this->common($r),
+            $heldDates ? 'The dates that were held are free again.' : null,
             $this->meta($r, 'request_cancelled'),
         );
     }
@@ -120,20 +155,18 @@ class RentalNotifier
 
         $balance = max(0, (float) $r->quoted_total - (float) $r->quoted_first_payment);
 
-        $this->send(
-            [$r->passenger_id],
+        $this->notifyPassenger(
+            $r,
             'Quote received',
-            $this->compose(
-                "{$this->operator($r)} sent you a quote.",
-                [
-                    ...$this->common($r),
-                    'Full payment'               => Peso::format($r->quoted_total),
-                    'Down payment (pay online)'  => Peso::format($r->quoted_first_payment),
-                    'Balance (cash on the trip)' => Peso::format($balance),
-                    ...(filled($r->quote_note) ? ['Note' => $r->quote_note] : []),
-                ],
-                $r->quote_expires_at ? 'Please answer before ' . $r->quote_expires_at->format('M d, g:i A') . '.' : null,
-            ),
+            "{$this->operator($r)} sent you a quote.",
+            [
+                ...$this->common($r),
+                'Full payment'               => Peso::format($r->quoted_total),
+                'Down payment (pay online)'  => Peso::format($r->quoted_first_payment),
+                'Balance (cash on the trip)' => Peso::format($balance),
+                ...(filled($r->quote_note) ? ['Note' => $r->quote_note] : []),
+            ],
+            $r->quote_expires_at ? 'Please answer before ' . $r->quote_expires_at->format('M d, g:i A') . '.' : null,
             $this->meta($r, 'quote_sent'),
         );
     }
@@ -143,17 +176,15 @@ class RentalNotifier
     {
         $r = $this->prepare($r);
 
-        $this->send(
-            [$r->passenger_id],
+        $this->notifyPassenger(
+            $r,
             'Request declined',
-            $this->compose(
-                "{$this->operator($r)} declined your request.",
-                [
-                    ...$this->common($r),
-                    ...(filled($r->status_reason) ? ['Reason' => $r->status_reason] : []),
-                ],
-                'You can send a new request for other dates or another vehicle.',
-            ),
+            "{$this->operator($r)} declined your request.",
+            [
+                ...$this->common($r),
+                ...(filled($r->status_reason) ? ['Reason' => $r->status_reason] : []),
+            ],
+            'You can send a new request for other dates or another vehicle.',
             $this->meta($r, 'request_declined'),
         );
     }
@@ -168,18 +199,17 @@ class RentalNotifier
         $balance = Peso::format(max(0, (float) $r->quoted_total - $amount));
         $meta    = $this->meta($r, 'payment_received', ['amount' => $amount]);
 
-        $this->send(
-            [$this->operatorId($r)],
+        $this->notifyOperator(
+            $r,
             'Down payment received',
-            $this->compose(
-                "{$this->passenger($r)} paid the down payment. The booking is confirmed.",
-                [
-                    ...$this->common($r),
-                    'Down payment received'      => Peso::format($amount) . ' (credited to your card)',
-                    'Full payment'               => Peso::format($r->quoted_total),
-                    'Balance (cash on the trip)' => $balance,
-                ],
-            ),
+            "{$this->passenger($r)} paid the down payment. The booking is confirmed.",
+            [
+                ...$this->common($r),
+                'Down payment received'      => Peso::format($amount) . ' (credited to your card)',
+                'Full payment'               => Peso::format($r->quoted_total),
+                'Balance (cash on the trip)' => $balance,
+            ],
+            null,
             $meta,
         );
 
@@ -205,17 +235,16 @@ class RentalNotifier
     {
         $r = $this->prepare($r);
 
-        $this->send(
-            [$r->passenger_id],
+        $this->notifyPassenger(
+            $r,
             'Booking finished',
-            $this->compose(
-                'The operator marked your booking as finished. Thank you for renting with us.',
-                [
-                    ...$this->common($r),
-                    'Operator'     => $this->operator($r),
-                    'Full payment' => Peso::format($r->quoted_total),
-                ],
-            ),
+            'The operator marked your booking as finished. Thank you for renting with us.',
+            [
+                ...$this->common($r),
+                'Operator'     => $this->operator($r),
+                'Full payment' => Peso::format($r->quoted_total),
+            ],
+            null,
             $this->meta($r, 'booking_completed'),
         );
     }
@@ -336,6 +365,160 @@ class RentalNotifier
         );
     }
 
+    // ------------------------------------------------------------------ operator rental switch
+
+    /**
+     * The operator turned a vehicle's renting switch on or off. Tells every admin, right away.
+     * Passengers are told later by BroadcastVehicleRentalSwitch (delayed, so quick flips do not spam).
+     */
+    public function rentalSwitchedForAdmins(Vehicle $v, bool $on): void
+    {
+        $v->loadMissing(['user', 'route_list']);
+        $operator = $v->user?->name ?? 'An operator';
+
+        $this->send(
+            User::where('role', 'admin')->pluck('id')->all(),
+            $on ? 'Vehicle opened for renting' : 'Vehicle closed for renting',
+            $this->compose(
+                $on ? "{$operator} switched a vehicle ON for renting."
+                    : "{$operator} switched a vehicle OFF for renting.",
+                ['Operator' => $operator, ...$this->vehicleDetails($v)],
+            ),
+            $this->vehicleMeta($v, $on ? 'rental_switched_on' : 'rental_switched_off', ['operator_id' => $v->user_id]),
+        );
+    }
+
+    /**
+     * Web app: every passenger gets the notification, right away (no queue worker needed).
+     *   ON : a vehicle is available, with its details.
+     *   OFF: the vehicle takes no new requests; bookings with a paid down payment continue.
+     */
+    public function rentalSwitchedForPassengers(Vehicle $v, bool $on): void
+    {
+        $v->loadMissing(['route_list', 'offeredEventRates.eventType']);
+        [$lead, $closing] = $this->passengerWording($on);
+
+        $this->send(
+            $this->eligiblePassengers()->pluck('id')->all(),
+            $on ? 'Vehicle available for renting' : 'Vehicle not available for renting',
+            $this->compose($lead, [...$this->vehicleDetails($v), 'Services' => $this->servicesLine($v)], $closing),
+            $this->vehicleMeta($v, $on ? 'vehicle_available' : 'vehicle_unavailable'),
+        );
+    }
+
+    /**
+     * Email: one queued mail per passenger (never CC/BCC, so addresses stay private).
+     * Called from BroadcastVehicleRentalSwitch, after the debounce delay.
+     */
+    public function rentalSwitchedEmails(Vehicle $v, bool $on): void
+    {
+        $v->loadMissing(['route_list', 'offeredEventRates.eventType']);
+        [$lead, $closing] = $this->passengerWording($on);
+
+        $details  = $this->vehicleDetails($v);
+        $services = $this->servicesLine($v);
+
+        try {
+            $this->eligiblePassengers()->select('id', 'name', 'email_address')
+                ->chunkById(200, function ($chunk) use ($on, $lead, $closing, $details, $services) {
+                    foreach ($chunk as $user) {
+                        Mail::to($user->email_address)->queue(
+                            new VehicleRentalAvailabilityMail($user->name, $on, $lead, $closing, $details, $services)
+                        );
+                    }
+                });
+        } catch (\Throwable $e) {
+            Log::warning('Vehicle availability emails failed', ['vehicle_id' => $v->id, 'error' => $e->getMessage()]);
+        }
+    }
+
+    /** @return array{0: string, 1: string} lead line, closing line */
+    private function passengerWording(bool $on): array
+    {
+        return $on
+            ? ['A vehicle is now available for renting.',
+               'Open Rent a Vehicle to see it and send a request.']
+            : ['A vehicle is no longer accepting new rental requests.',
+               'If you already paid the down payment for this vehicle, your booking continues as agreed.'];
+    }
+
+    // ------------------------------------------------------------------ passenger: web + email
+
+    /**
+     * Tells ONE passenger the same thing twice: a web notification and an email with the
+     * same words. The email has no buttons, only the message.
+     *
+     * @param  array<string, mixed>  $details  label => value lines (empty values are skipped)
+     */
+    private function notifyPassenger(
+        RentalRequest $r,
+        string $title,
+        string $lead,
+        array $details,
+        ?string $closing,
+        array $metadata,
+    ): void {
+        $this->send([$r->passenger_id], $title, $this->compose($lead, $details, $closing), $metadata);
+
+        // One email, sent right away (like the password OTP mail). A mail problem is only logged:
+        // the web notification above is already saved.
+        try {
+            $passenger = $r->passenger;
+            $email     = $passenger?->email_address;
+
+            if (! $passenger || $passenger->isDeleted() || blank($email) || str_ends_with($email, '@deleted.local')) {
+                return;
+            }
+
+            Mail::to($email)->send(new PassengerRentalMail(
+                $passenger->name,
+                $title,
+                $lead,
+                array_filter($details, fn ($value) => filled($value)),
+                $closing,
+            ));
+        } catch (\Throwable $e) {
+            Log::warning('Rental email to passenger failed', ['request_id' => $r->id, 'title' => $title, 'error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Tells the vehicle's operator the same thing twice: a web notification and an email with
+     * the same words. The email has no buttons, only the message.
+     *
+     * @param  array<string, mixed>  $details  label => value lines (empty values are skipped)
+     */
+    private function notifyOperator(
+        RentalRequest $r,
+        string $title,
+        string $lead,
+        array $details,
+        ?string $closing,
+        array $metadata,
+    ): void {
+        $this->send([$this->operatorId($r)], $title, $this->compose($lead, $details, $closing), $metadata);
+
+        // One email, sent right away. A mail problem is only logged: the web notification is already saved.
+        try {
+            $operator = $r->vehicle->user;
+            $email    = $operator?->email_address;
+
+            if (! $operator || blank($email) || str_ends_with($email, '@deleted.local')) {
+                return;
+            }
+
+            Mail::to($email)->send(new OperatorRentalMail(
+                $operator->name,
+                $title,
+                $lead,
+                array_filter($details, fn ($value) => filled($value)),
+                $closing,
+            ));
+        } catch (\Throwable $e) {
+            Log::warning('Rental email to operator failed', ['request_id' => $r->id, 'title' => $title, 'error' => $e->getMessage()]);
+        }
+    }
+
     // ------------------------------------------------------------------ sending
 
     /** @param list<int|null> $userIds */
@@ -369,6 +552,50 @@ class RentalNotifier
     }
 
     // ------------------------------------------------------------------ wording helpers
+
+    /**
+     * Passengers are the users whose role is "commuter". Only accounts that can actually
+     * receive the news: they can log in (password set), have a real email address, and
+     * are neither deleted (their email is anonymised to @deleted.local) nor suspended.
+     */
+    private function eligiblePassengers()
+    {
+        return User::query()
+            ->where('role', 'commuter')
+            ->whereNotNull('password')
+            ->whereDoesntHave('userStatus', fn ($q) => $q
+                ->where('is_deleted', true)
+                ->orWhere('status', 'suspended'))
+            ->whereNotNull('email_address')
+            ->where('email_address', 'not like', '%@deleted.local');
+    }
+
+    private function vehicleDetails(Vehicle $v): array
+    {
+        return [
+            'Vehicle' => "{$v->plate_number} ({$v->vehicle_type})",
+            'Seats'   => $v->total_seats ? (string) $v->total_seats : null,
+            'Route'   => $v->route_list?->terminal ? 'Iriga → ' . $v->route_list->terminal : null,
+        ];
+    }
+
+    /** "Wedding (down payment ₱1,500); Funeral (down payment ₱1,000)" */
+    private function servicesLine(Vehicle $v): ?string
+    {
+        return $v->offeredEventRates
+            ->map(fn ($rate) => $rate->eventType->name . ' (down payment ' . Peso::format($rate->down_payment_amount) . ')')
+            ->implode('; ') ?: null;
+    }
+
+    private function vehicleMeta(Vehicle $v, string $event, array $extra = []): array
+    {
+        return array_merge([
+            'event'        => $event,
+            'vehicle_id'   => $v->id,
+            'plate_number' => $v->plate_number,
+            'vehicle_type' => $v->vehicle_type,
+        ], $extra);
+    }
 
     private function prepare(RentalRequest $r): RentalRequest
     {

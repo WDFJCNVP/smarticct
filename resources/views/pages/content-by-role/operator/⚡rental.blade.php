@@ -10,6 +10,9 @@ use App\Enums\RentalRequestStatus;
 use App\Enums\RentalStatus;
 use App\Models\Vehicle;
 use App\Services\RentalStatusService;
+use App\Services\RentalNotifier;
+use App\Jobs\BroadcastVehicleRentalSwitch;
+use Illuminate\Support\Facades\Log;
 
 new #[Layout('layouts.operator-layout')] class extends Component
 {
@@ -78,6 +81,7 @@ new #[Layout('layouts.operator-layout')] class extends Component
         }
 
         $turnOn = (bool) $value;
+        $before = $vehicle->rental_status;
 
         try {
             app(RentalStatusService::class)->set(
@@ -96,6 +100,28 @@ new #[Layout('layouts.operator-layout')] class extends Component
                 text: $e->getMessage(),
             );
             return;
+        }
+
+        // Tell people only after the change is saved, and only if it really changed.
+        // A notification problem must never undo or block the switch.
+        $vehicle->refresh();
+
+        if ($vehicle->rental_status !== $before) {
+            try {
+                $notifier = app(RentalNotifier::class);
+
+                // Web notifications: right away, to the admins and to every passenger.
+                $notifier->rentalSwitchedForAdmins($vehicle, $turnOn);
+                $notifier->rentalSwitchedForPassengers($vehicle, $turnOn);
+
+                // Emails: queued with a short delay, so quick on/off flips do not spam inboxes.
+                BroadcastVehicleRentalSwitch::dispatch($vehicle->id, $turnOn)->delay(now()->addMinutes(2));
+            } catch (\Throwable $e) {
+                Log::error('Rental switch notification failed', [
+                    'vehicle_id' => $vehicle->id,
+                    'error'      => $e->getMessage(),
+                ]);
+            }
         }
 
         Flux::toast(
