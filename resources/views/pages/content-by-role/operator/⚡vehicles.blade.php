@@ -290,7 +290,7 @@ new #[Layout('layouts.operator-layout')]class extends Component
                                 @if ($vehicle->route_list)
                                     Iriga → {{ $vehicle->route_list->terminal }}
                                 @else
-                                    <span class="italic">Rental (no route)</span>
+                                    <span class="italic">no route</span>
                                 @endif
                             </flux:table.cell>
 
