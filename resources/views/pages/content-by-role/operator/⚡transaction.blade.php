@@ -5,30 +5,34 @@ use Livewire\Attributes\Layout;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\On;
 
-use App\Models\TripRequest;
-use App\Models\RentTransaction;
+use App\Enums\RentalRequestStatus;
+use App\Models\RentalRequest;
 
-new #[Layout('layouts.operator-layout')]class extends Component
+new #[Layout('layouts.operator-layout')] class extends Component
 {
+    /**
+     * A transaction begins when the passenger accepts the operator's quote.
+     *  - active    : accepted and still inside the payment window, or already confirmed (first payment paid)
+     *  - completed : the operator marked the trip as finished
+     *  - cancelled : cancelled after accepting, or accepted but never paid in time
+     */
     #[Computed]
-    #[On('transaction-updated')]
-    public function stats()
+    public function stats(): array
     {
-        $activeRequests = TripRequest::whereHas('post', fn ($q) => $q->where('user_id', auth()->id()))
-            ->where('status', 'accept')
-            ->count();
-
-        $history = RentTransaction::where(function ($query) {
-                $query->where('post_owner_id', auth()->id())
-                      ->orWhere('interested_user_id', auth()->id());
-            })
-            ->whereIn('status', ['completed', 'cancelled']);
+        $mine = fn () => RentalRequest::forOperator(auth()->id());
 
         return [
-            'active'    => $activeRequests,
-            'completed' => $history->clone()->where('status', 'completed')->count(),
-            'cancelled' => $history->clone()->where('status', 'cancelled')->count(),
+            'active'    => $mine()->blockingDates()->count(),
+            'completed' => $mine()->where('status', RentalRequestStatus::Completed->value)->count(),
+            'cancelled' => $mine()->failedTransactions()->count(),
         ];
+    }
+
+    /** Fired by the child lists after an action (e.g. a booking was finished). */
+    #[On('transaction-updated')]
+    public function refreshStats(): void
+    {
+        unset($this->stats);
     }
 };
 ?>
