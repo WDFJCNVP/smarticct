@@ -50,11 +50,20 @@ new class extends Component
 
     public function sendOtp()
     {
-        $this->validate([
-            // Only accounts that can actually log in (a password is set).
-            // No-account operators can never be activated through this page.
-            'email' => ['required', 'email', Rule::exists('users', 'email_address')->whereNotNull('password')],
-        ]);
+        $this->email = trim($this->email);
+
+        $this->validate(
+            [
+                // Only accounts that can actually log in (a password is set).
+                // No-account operators can never be activated through this page.
+                'email' => ['required', 'email', Rule::exists('users', 'email_address')->whereNotNull('password')],
+            ],
+            [
+                'email.required' => 'Please enter your email address.',
+                'email.email'    => 'Please enter a valid email address.',
+                'email.exists'   => 'We couldn\'t find an account with that email address.',
+            ]
+        );
 
         if (RateLimiter::tooManyAttempts($this->throttleKey(), 5)) {
             $this->addError('email', 'Too many requests. Please try again later.');
@@ -97,9 +106,17 @@ new class extends Component
 
     public function verifyOtp()
     {
-        $this->validate([
-            'otp' => 'required|string|size:6',
-        ]);
+        $this->otp = trim($this->otp);
+
+        $this->validate(
+            [
+                'otp' => 'required|string|size:6',
+            ],
+            [
+                'otp.required' => 'Please enter the 6-digit verification code.',
+                'otp.size'     => 'The verification code must be 6 digits.',
+            ]
+        );
 
         $otpData = session()->get('password_reset_otp');
 
@@ -144,9 +161,16 @@ new class extends Component
             return;
         }
 
-        $this->validate([
-            'password' => 'required|string|min:8|confirmed',
-        ]);
+        $this->validate(
+            [
+                'password' => 'required|string|min:8|confirmed',
+            ],
+            [
+                'password.required'  => 'Please enter a new password.',
+                'password.min'       => 'Your password must be at least 8 characters.',
+                'password.confirmed' => 'The password confirmation does not match.',
+            ]
+        );
 
         // The address comes from the verified session, not from $this->email.
         $user = User::where('email_address', $otpData['email'])
@@ -200,12 +224,14 @@ new class extends Component
                 <flux:label class="font-secondary text-table-row font-medium text-light-txt-body dark:text-dark-txt-primary">Email address</flux:label>
                 <flux:input
                     wire:model="email"
+                    wire:keydown.enter="sendOtp"
                     id="email"
                     type="email"
                     placeholder="Enter your registered email"
                     class="font-secondary text-table-row bg-light-primary dark:bg-dark-surface text-light-txt-body dark:text-dark-txt-primary border-light-bd-default dark:border-dark-bd-default placeholder:text-light-txt-muted dark:placeholder:text-dark-txt-muted transition-shadow duration-200 focus:ring-2 focus:ring-secondary/50"
                 />
-                @error('email') <flux:error class="font-secondary text-helper text-danger dark:text-dark-danger mt-1">{{ $message }}</flux:error> @enderror
+                {{-- Flux looks up the message by name and also turns the input red --}}
+                <flux:error name="email" class="font-secondary text-helper mt-1" />
             </flux:field>
 
             <flux:button wire:click="sendOtp" wire:loading.attr="disabled" variant="primary" class="w-full justify-center">
@@ -232,13 +258,15 @@ new class extends Component
                 <flux:label class="font-secondary text-table-row font-medium text-light-txt-body dark:text-dark-txt-primary">Verification code</flux:label>
                 <flux:input
                     wire:model="otp"
+                    wire:keydown.enter="verifyOtp"
                     id="otp"
                     type="text"
+                    inputmode="numeric"
                     maxlength="6"
                     placeholder="000000"
                     class="font-mono text-center tracking-widest text-lg bg-light-primary dark:bg-dark-surface text-light-txt-body dark:text-dark-txt-primary border-light-bd-default dark:border-dark-bd-default placeholder:text-light-txt-muted dark:placeholder:text-dark-txt-muted transition-shadow duration-200 focus:ring-2 focus:ring-secondary/50"
                 />
-                @error('otp') <flux:error class="font-secondary text-helper text-danger dark:text-dark-danger mt-1 text-center">{{ $message }}</flux:error> @enderror
+                <flux:error name="otp" class="font-secondary text-helper mt-1 text-center" />
             </flux:field>
 
             <flux:button wire:click="verifyOtp" wire:loading.attr="disabled" variant="primary" class="w-full justify-center">
@@ -274,13 +302,14 @@ new class extends Component
                     viewable
                     class="font-secondary text-table-row bg-light-primary dark:bg-dark-surface text-light-txt-body dark:text-dark-txt-primary border-light-bd-default dark:border-dark-bd-default placeholder:text-light-txt-muted dark:placeholder:text-dark-txt-muted transition-shadow duration-200 focus:ring-2 focus:ring-secondary/50"
                 />
-                @error('password') <flux:error class="font-secondary text-helper text-danger dark:text-dark-danger mt-1">{{ $message }}</flux:error> @enderror
+                <flux:error name="password" class="font-secondary text-helper mt-1" />
             </flux:field>
 
             <flux:field>
                 <flux:label class="font-secondary text-table-row font-medium text-light-txt-body dark:text-dark-txt-primary">Confirm new password</flux:label>
                 <flux:input
                     wire:model="password_confirmation"
+                    wire:keydown.enter="saveNewPassword"
                     id="password_confirmation"
                     type="password"
                     viewable

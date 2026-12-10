@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\User;
 use Illuminate\Support\Facades\RateLimiter;
-use Illuminate\Support\Str;
 
 class LoginLockoutService
 {
@@ -13,9 +12,11 @@ class LoginLockoutService
     // 1 min, 5 min, 30 min, 24 hours. One more round of failures after this = blocked.
     public const LOCKOUT_SECONDS = [60, 300, 1800, 86400];
 
-    private function key(string $email): string
+    // Keyed by user id so it works no matter which identifier the user signs in
+    // with, or whether they have an email at all.
+    private function key(User $user): string
     {
-        return 'login:' . Str::lower($email);
+        return 'login:user:' . $user->id;
     }
 
     public function isBlocked(User $user): bool
@@ -38,7 +39,7 @@ class LoginLockoutService
      */
     public function recordFailure(User $user): array
     {
-        $key = $this->key($user->email_address);
+        $key = $this->key($user);
 
         RateLimiter::hit($key, 900); // count failures within a 15-minute window
 
@@ -69,7 +70,7 @@ class LoginLockoutService
     /** Call after a fully successful login. */
     public function reset(User $user): void
     {
-        RateLimiter::clear($this->key($user->email_address));
+        RateLimiter::clear($this->key($user));
 
         $user->forceFill([
             'login_lockout_level' => 0,
@@ -87,7 +88,7 @@ class LoginLockoutService
         app(AuditLogsService::class)->create([
             'user_id' => $admin->id,
             'action' => 'login_unblocked',
-            'subject' => "Account unblocked - {$user->email_address}",
+            'subject' => 'Account unblocked - ' . ($user->phone_number ?? $user->user_code),
             'channel' => 'Web',
             'metadata' => json_encode([
                 'message' => 'Account unblocked by admin after repeated failed login attempts.',

@@ -14,8 +14,8 @@ use App\Services\AuditLogsService;
 
 new #[Layout('layouts.public-account-setup')] class extends Component
 {
-    #[Validate('required|string|max:255')]
-    public $email_address = '';
+    #[Validate('required|string|regex:/^09\d{9}$/', message: 'Enter a valid mobile number, e.g. 09463637401.')]
+    public $phone_number = '';
 
     #[Validate('required|string')]
     public $password = '';
@@ -26,7 +26,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
 
     private function throttleKey(): string
     {
-        return Str::lower($this->email_address) . '|' . request()->ip();
+        return Str::lower($this->phone_number) . '|' . request()->ip();
     }
 
     private function ensureIsNotRateLimited(): void
@@ -40,7 +40,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
         $attributes = [
             'user' => null,
             'action' => 'login_failed',
-            'subject' => "Failed login - $this->email_address",
+            'subject' => "Failed login - $this->phone_number",
             'channel' => "Web",
             'metadata' => json_encode([
                 'ip_address' => request()->ip(),
@@ -51,7 +51,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
         app(AuditLogsService::class)->create($attributes);
 
         throw ValidationException::withMessages([
-            'email_address' => 'Too many login attempts.',
+            'phone_number' => 'Too many login attempts.',
         ]);
     }
 
@@ -60,7 +60,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
         app(AuditLogsService::class)->create([
             'user_id' => null,
             'action' => $action,
-            'subject' => "Login lockout - $this->email_address",
+            'subject' => "Login lockout - $this->phone_number",
             'channel' => 'Web',
             'metadata' => json_encode([
                 'ip_address' => request()->ip(),
@@ -71,17 +71,20 @@ new #[Layout('layouts.public-account-setup')] class extends Component
 
     public function login()
     {
+        // Accept 09XXXXXXXXX, 9XXXXXXXXX, 639XXXXXXXXX and +639XXXXXXXXX; look up as 09XXXXXXXXX.
+        $this->phone_number = User::normalizePhoneNumber((string) $this->phone_number);
+
         $validated_attributes = $this->validate();
 
         $lockout = app(LoginLockoutService::class);
-        $user = User::where('email_address', $this->email_address)->first();
+        $user = User::where('phone_number', $this->phone_number)->first();
 
         // A record without a password is a no-account operator (imported from the
         // terminal's old records). Reject it like any wrong credential: reveal
         // nothing about the record and don't count it toward the lockout.
         if ($user && ! $user->hasAccount()) {
             throw ValidationException::withMessages([
-                'email_address' => 'Sorry, those credentials do not match.',
+                'phone_number' => 'Sorry, those credentials do not match.',
             ]);
         }
 
@@ -90,7 +93,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
             $this->logLockoutAttempt('login_blocked_locked', 'Login attempt on a blocked account.');
 
             throw ValidationException::withMessages([
-                'email_address' => 'Your account has been blocked due to repeated failed login attempts. Please contact the administrator.',
+                'phone_number' => 'Your account has been blocked due to repeated failed login attempts. Please contact the administrator.',
             ]);
         }
 
@@ -99,7 +102,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
             $this->logLockoutAttempt('login_failed', 'Login attempt during lockout.');
 
             throw ValidationException::withMessages([
-                'email_address' => 'Too many login attempts.',
+                'phone_number' => 'Too many login attempts.',
             ]);
         }
 
@@ -111,7 +114,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
                     $this->logLockoutAttempt('account_blocked', 'Account blocked after repeated failed logins.');
 
                     throw ValidationException::withMessages([
-                        'email_address' => 'Your account has been blocked due to repeated failed login attempts. Please contact the administrator.',
+                        'phone_number' => 'Your account has been blocked due to repeated failed login attempts. Please contact the administrator.',
                     ]);
                 }
 
@@ -120,13 +123,13 @@ new #[Layout('layouts.public-account-setup')] class extends Component
                     $this->logLockoutAttempt('login_locked', "Locked for {$result['seconds']} seconds.");
 
                     throw ValidationException::withMessages([
-                        'email_address' => 'Too many login attempts.',
+                        'phone_number' => 'Too many login attempts.',
                     ]);
                 }
             }
 
             throw ValidationException::withMessages([
-                'email_address' => 'Sorry, those credentials do not match.',
+                'phone_number' => 'Sorry, those credentials do not match.',
             ]);
         }
 
@@ -137,7 +140,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
             app(AuditLogsService::class)->create([
                 'user_id' => null,
                 'action' => 'login_blocked_deleted',
-                'subject' => "Deleted account login attempt - $this->email_address",
+                'subject' => "Deleted account login attempt - $this->phone_number",
                 'channel' => 'Web',
                 'metadata' => json_encode([
                     'ip_address' => request()->ip(),
@@ -146,7 +149,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
             ]);
 
             throw ValidationException::withMessages([
-                'email_address' => 'This account has been deleted.',
+                'phone_number' => 'This account has been deleted.',
             ]);
         }
 
@@ -158,7 +161,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
             app(AuditLogsService::class)->create([
                 'user_id' => null,
                 'action' => 'login_blocked_suspended',
-                'subject' => "Suspended account login attempt - $this->email_address",
+                'subject' => "Suspended account login attempt - $this->phone_number",
                 'channel' => 'Web',
                 'metadata' => json_encode([
                     'ip_address' => request()->ip(),
@@ -167,7 +170,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
             ]);
 
             throw ValidationException::withMessages([
-                'email_address' => $reason
+                'phone_number' => $reason
                     ? "Your account has been suspended. Reason: {$reason} Please visit the terminal office to have your account reviewed."
                     : 'Your account has been suspended. Please visit the terminal office to have your account reviewed.',
             ]);
@@ -261,16 +264,18 @@ new #[Layout('layouts.public-account-setup')] class extends Component
             @csrf
 
             <flux:field class="mt-3">
-                <flux:label class="font-secondary text-table-row font-medium text-light-txt-body dark:text-dark-txt-primary">Email Address</flux:label>
+                <flux:label class="font-secondary text-table-row font-medium text-light-txt-body dark:text-dark-txt-primary">Mobile Number</flux:label>
                 <flux:input
-                    type="text"
-                    wire:model="email_address"
-                    name="email_address"
-                    placeholder="Enter your email address"
+                    type="tel"
+                    inputmode="tel"
+                    autocomplete="tel"
+                    wire:model="phone_number"
+                    name="phone_number"
+                    placeholder="e.g. 09463637401"
                     required
                     class="font-secondary text-table-row rounded-lg bg-light-primary dark:bg-dark-surface text-light-txt-body dark:text-dark-txt-primary border-light-bd-default dark:border-dark-bd-default placeholder:text-light-txt-muted dark:placeholder:text-dark-txt-muted transition-shadow duration-200 focus:ring-2 focus:ring-secondary/50"
                 />
-                <flux:error name="email_address" class="font-secondary text-helper text-danger dark:text-dark-danger mt-1" />
+                <flux:error name="phone_number" class="font-secondary text-helper text-danger dark:text-dark-danger mt-1" />
 
                 <p
                     x-show="secondsLeft > 0"

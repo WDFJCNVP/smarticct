@@ -9,6 +9,7 @@ use Livewire\Component;
 use Illuminate\Support\Str;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Database\QueryException;
 
 use App\Models\User;
 use App\Models\Card;
@@ -34,7 +35,11 @@ new #[Layout('layouts.admin-layout')] class extends Component
     public string $last_name = '';
     public string $age;
     public string $email_address = '';
-    public string $phone_number;
+    public string $phone_number = '';   
+
+    // One-time login details shown to the admin after registration (the user may have no email).
+    #[Locked]
+    public array $createdCredentials = [];
 
     public string $date_of_birth = '';
     public string $commuter_type = 'regular';
@@ -210,11 +215,18 @@ new #[Layout('layouts.admin-layout')] class extends Component
         }
 
         if ($this->step === 2) {
+            // Accept 09XXXXXXXXX, 9XXXXXXXXX, 639XXXXXXXXX and +639XXXXXXXXX; store as 09XXXXXXXXX.
+            $this->phone_number = User::normalizePhoneNumber($this->phone_number);
+
             $this->validate([
                 'first_name'    => 'required|min:2',
                 'last_name'     => 'required|min:2',
-                'email_address' => 'required|email|unique:users,email_address',
+                'phone_number'  => ['required', 'regex:/^09\d{9}$/', 'unique:users,phone_number'],
+                'email_address' => ['required', 'email', 'max:255', 'unique:users,email_address'],
                 'age'           => 'required|min:2|numeric',
+            ], [
+                'phone_number.regex'  => 'Enter a valid mobile number, e.g. 09463637401.',
+                'phone_number.unique' => 'This mobile number is already registered.',
             ]);
         }
 
@@ -222,13 +234,11 @@ new #[Layout('layouts.admin-layout')] class extends Component
             if ($this->role === 'commuter') {
                 $this->validate([
                     'address'       => 'required|min:5',
-                    'phone_number'  => 'required|numeric',
                     'commuter_type' => 'required',
                 ]);
             } else {
                 $rules = [
                     'address'                         => 'required|min:5',
-                    'phone_number'                    => 'required|numeric',
                     'vehicles'                        => 'required|array|min:1',
                     'vehicles.*.vehicle_type'         => 'required|string',
                     'vehicles.*.plate_number'         => 'required|unique:vehicles,plate_number',
@@ -337,13 +347,16 @@ new #[Layout('layouts.admin-layout')] class extends Component
         $rawPassword = Str::password(10, true, true, true, false);
         $rawPin = null;
 
+        // Empty email must be NULL (not ''), otherwise a unique index would collide.
+        $email = filled($this->email_address) ? strtolower(trim($this->email_address)) : null;
+
         $userBasicInformation = [
             'name'          => $this->first_name . ' ' . $this->last_name,
             'age'           => $this->age,
             'commuter_type' => $this->role === 'commuter' ? strtolower($this->commuter_type) : null,
-            'phone_number'  => $this->phone_number,
+            'phone_number'  => User::normalizePhoneNumber($this->phone_number),
             'address'       => $this->address,
-            'email_address' => $this->email_address,
+            'email_address' => $email,
             'password'      => $rawPassword,
             'role'          => $this->role,
         ];
@@ -361,34 +374,67 @@ new #[Layout('layouts.admin-layout')] class extends Component
             $cardInformation = [];
         }
 
-        $user = app(UserService::class)->create(
-            $userBasicInformation,
-            $cardInformation,
-            $this->vehicles,
-        );
+        try {
+            $user = app(UserService::class)->create(
+                $userBasicInformation,
+                $cardInformation,
+                $this->vehicles,
+            );
+        } catch (QueryException $e) {
+            // The unique index caught a duplicate that slipped past step-2 validation.
+            $this->step = 2;
+            $this->addError('phone_number', 'This mobile number or email is already registered.');
+            return;
+        }
 
         if($user) {
 
-            Mail::to($user->email_address)->send(new WelcomeUserMail(
-                $user->name,
-                $user->email_address,
-                $rawPassword,
-                $rawPin
-            ));
+            $emailed = false;
+
+            if ($user->email_address) {
+                try {
+                    Mail::to($user->email_address)->send(new WelcomeUserMail(
+                        $user->name,
+                        $user->phone_number,
+                        $rawPassword,
+                        $rawPin
+                    ));
+                    $emailed = true;
+                } catch (\Throwable $e) {
+                    report($e); // the account exists; the admin still gets the credentials below
+                }
+            }
 
             Flux::toast(
                 variant: 'success',
                 heading: 'User Registered',
-                duration: 3000, 
-                text: 'User registered successfully. Confirmation email sent to the registered user.'
+                duration: 3000,
+                text: $emailed
+                    ? 'User registered successfully. Welcome email sent to the registered user.'
+                    : 'User registered successfully. Please hand over the login details shown on screen.'
             );
 
             $this->dispatch('user-registered');
             $this->reset();
             $this->step = 1;
+
+            // Shown once, because the user may have no email to receive them.
+            $this->createdCredentials = [
+                'name'         => $user->name,
+                'phone_number' => $user->phone_number,
+                'password'     => $rawPassword,
+                'pin'          => $rawPin,
+                'emailed'      => $emailed,
+            ];
+            $this->dispatch('credentials-ready');
         }
 
 
+    }
+
+    public function clearCredentials(): void
+    {
+        $this->createdCredentials = [];
     }
 
     public function isStepDone(int $s): bool
@@ -401,7 +447,8 @@ new #[Layout('layouts.admin-layout')] class extends Component
 
 <div
      x-on:open-vehicle-modal.window="$flux.modal('edit-vehicle-' + $event.detail.index).show()"
-     x-on:close-vehicle-modal.window="$flux.modal('edit-vehicle-' + $event.detail.index).close()">
+     x-on:close-vehicle-modal.window="$flux.modal('edit-vehicle-' + $event.detail.index).close()"
+     >
     
     {{-- ====== PAGE HEADER (mini-navbar: heading left, notifications right) ====== --}}
     <x-page-header
@@ -477,7 +524,8 @@ new #[Layout('layouts.admin-layout')] class extends Component
             <x-inputs-container>
                 <x-input wire:model.blur="first_name" label="First name" placeholder="e.g. Juan" />
                 <x-input wire:model.blur="last_name"  label="Last name"  placeholder="e.g. dela Cruz" />
-                <x-input wire:model.blur="email_address"   label="Email address" placeholder="juandelacruz@gmail.com" />
+                <x-input wire:model.blur="phone_number" type="tel" inputmode="tel" label="Mobile number" placeholder="e.g. 09463637401" />
+                <x-input wire:model.blur="email_address"   label="Email address (optional)" placeholder="juandelacruz@gmail.com" />
                 <x-input wire:model.blur="age"   label="Age" placeholder="e.g. 25" type="number" />
             </x-inputs-container>
         </div>
@@ -505,7 +553,6 @@ new #[Layout('layouts.admin-layout')] class extends Component
                     <flux:error name="address" />
                 </flux:field>
 
-                <x-input wire:model.blur="phone_number"  type="number" label="Phone number" pattern="[0-9]{10}" placeholder="e.g. 09463637401"/>
                 <x-select wire:model.live="commuter_type" label="Commuter type" size="lg">
                     <x-select-option>Regular</x-select-option>
                     <x-select-option>Senior Citizen</x-select-option>
@@ -538,7 +585,6 @@ new #[Layout('layouts.admin-layout')] class extends Component
                     <flux:error name="address" />
                 </flux:field>
 
-                <x-input wire:model.blur="phone_number" label="Phone no." placeholder="63+ 912 345 6789"/>
             </x-inputs-container>
 
             <div class="flex items-center justify-between pt-2 pb-1 border-t border-light-bd-default dark:border-dark-bd-default">
@@ -986,7 +1032,7 @@ new #[Layout('layouts.admin-layout')] class extends Component
                         <flux:table.row>
                             <flux:table.cell class="flex items-center gap-2 font-secondary font-medium text-light-txt-body dark:text-dark-txt-primary">
                                 <flux:icon.envelope class="w-4 h-4 text-light-txt-muted dark:text-dark-txt-muted shrink-0" />
-                                Email
+                                Email 
                             </flux:table.cell>
                             <flux:table.cell class="font-secondary break-words">{{ $email_address ?: '—' }}</flux:table.cell>
                         </flux:table.row>
@@ -994,7 +1040,7 @@ new #[Layout('layouts.admin-layout')] class extends Component
                         <flux:table.row>
                             <flux:table.cell class="flex items-center gap-2 font-secondary font-medium text-light-txt-body dark:text-dark-txt-primary">
                                 <flux:icon.phone class="w-4 h-4 text-light-txt-muted dark:text-dark-txt-muted shrink-0" />
-                                Phone
+                                Mobile number (login)
                             </flux:table.cell>
                             <flux:table.cell class="font-secondary">{{ $phone_number }}</flux:table.cell>
                         </flux:table.row>
@@ -1096,7 +1142,11 @@ new #[Layout('layouts.admin-layout')] class extends Component
             @endif
 
             <x-text class="font-secondary text-timestamp text-light-txt-muted dark:text-dark-txt-muted leading-relaxed">
-                A welcome message with login credentials will be sent to the user's registered email. Please inform the user to check their Gmail accounts.
+                @if (filled($email_address))
+                    A welcome message with login credentials will be sent to the user's email, and the same details will be shown here once after registration.
+                @else
+                    This user has no email. The login details (mobile number and temporary password) will be shown once after registration, so please be ready to hand them over.
+                @endif
             </x-text>
         </div>
     @endif
@@ -1118,6 +1168,60 @@ new #[Layout('layouts.admin-layout')] class extends Component
             </flux:button>
         @endif
     </div>
+
+    {{-- ONE-TIME LOGIN DETAILS --}}
+    <flux:modal
+        name="credentials-modal"
+        :closable="false"
+        :dismissible="false"
+        class="w-[calc(100%-2rem)] sm:max-w-md mx-auto rounded-xl"
+    >
+        <div class="p-4 sm:p-6 space-y-4">
+            <div>
+                <flux:heading size="xl" class="!font-primary !font-bold text-light-txt-primary dark:text-dark-txt-primary">
+                    Login details
+                </flux:heading>
+                <flux:text class="mt-1 font-secondary text-sm text-light-txt-muted dark:text-dark-txt-muted">
+                    Hand these to {{ $createdCredentials['name'] ?? 'the user' }}. They are shown only once.
+                </flux:text>
+            </div>
+
+            <div class="rounded-lg border border-light-bd-default dark:border-dark-bd-default divide-y divide-light-bd-default dark:divide-dark-bd-default font-secondary text-table-row">
+                <div class="flex items-center justify-between gap-3 p-3">
+                    <span class="text-light-txt-muted dark:text-dark-txt-muted">Mobile number</span>
+                    <span class="font-semibold text-light-txt-primary dark:text-dark-txt-primary">{{ $createdCredentials['phone_number'] ?? '' }}</span>
+                </div>
+                <div class="flex items-center justify-between gap-3 p-3">
+                    <span class="text-light-txt-muted dark:text-dark-txt-muted">Temporary password</span>
+                    <span class="font-mono font-semibold text-light-txt-primary dark:text-dark-txt-primary">{{ $createdCredentials['password'] ?? '' }}</span>
+                </div>
+                @if (! empty($createdCredentials['pin']))
+                    <div class="flex items-center justify-between gap-3 p-3">
+                        <span class="text-light-txt-muted dark:text-dark-txt-muted">Card PIN</span>
+                        <span class="font-mono font-semibold text-light-txt-primary dark:text-dark-txt-primary">{{ $createdCredentials['pin'] }}</span>
+                    </div>
+                @endif
+            </div>
+
+            @if (! empty($createdCredentials['emailed']))
+                <flux:text class="font-secondary text-timestamp text-light-txt-muted dark:text-dark-txt-muted">
+                    A welcome email with these details was also sent.
+                </flux:text>
+            @endif
+
+            <div class="flex justify-end pt-2 border-t border-light-bd-default dark:border-dark-bd-default">
+                <flux:button
+                    type="button"
+                    variant="primary"
+                    class="font-secondary"
+                    x-on:click="$flux.modal('credentials-modal').close()"
+                    wire:click="clearCredentials"
+                >
+                    Done
+                </flux:button>
+            </div>
+        </div>
+    </flux:modal>
 
     {{-- ADDRESS MODAL – updated with Province field --}}
     <flux:modal

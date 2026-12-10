@@ -27,7 +27,7 @@ class DatabaseSeeder extends Seeder
 
         // --- Fixed admin/cashier test accounts --------------------------
         User::updateOrCreate(
-            ['email_address' => 'admin@123'],
+            ['phone_number' => '09463637401'],
             [
                 'name'              => 'Admin',
                 'role'              => 'admin',
@@ -38,7 +38,7 @@ class DatabaseSeeder extends Seeder
         );
 
         User::updateOrCreate(
-            ['email_address' => 'cashier@123'],
+            ['phone_number' => '09463637402'],
             [
                 'name'              => 'Cashier',
                 'role'              => 'cashier',

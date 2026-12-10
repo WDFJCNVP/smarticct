@@ -6,6 +6,8 @@ use Livewire\Attributes\Validate;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Computed;
 
+use Illuminate\Validation\Rule;
+
 use App\Services\UserService;
 
 new #[Layout('layouts.public-account-setup')] class extends Component
@@ -18,8 +20,8 @@ new #[Layout('layouts.public-account-setup')] class extends Component
     #[Validate('required|integer|between:5,120')]
     public ?int $age = null;
 
-    #[Validate('required|string|regex:/^09\d{9}$/')]
-    public string $phone_number = '';
+    #[Validate('required', 'email', 'max:255', 'unique:users,email_address')]
+    public ?string $email_address = null;
 
     #[Validate('required|string|max:500')]
     public string $address = '';
@@ -35,6 +37,11 @@ new #[Layout('layouts.public-account-setup')] class extends Component
     public string $barangay = '';
     public string $municipality = '';
     public string $province = '';
+
+    public function mount(): void
+    {
+        $this->email_address = auth()->user()?->email_address;
+    }
 
     public function saveAddress(): void
     {
@@ -65,10 +72,13 @@ new #[Layout('layouts.public-account-setup')] class extends Component
             'name'          => 'required|string|max:500',
             'commuter_type' => 'required|string|in:regular,student,senior,pwd',
             'age'           => 'required|integer|between:5,120',
-            'phone_number'  => 'required|string|regex:/^09\d{9}$/',
+            'email_address' => 'required|email|max:255|unique:users,email_address',
             'address'       => 'required|string|max:500',
             'agree'         => 'accepted',
         ]);
+
+        // Empty email must be NULL (not ''), otherwise a unique index would collide.
+        $data['email_address'] = filled($data['email_address']) ? strtolower(trim($data['email_address'])) : null;
 
         $user = app(UserService::class)->update(auth()->user(), $data, byAdmin: false);
 
@@ -127,7 +137,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
                     </h2>
                     @auth
                         <p class="font-secondary text-timestamp text-white/80 mt-0.5">
-                            Signed in as {{ auth()->user()->email_address }}
+                            Signed in as {{ auth()->user()->phone_number }}
                         </p>
                     @endauth
                 </div>
@@ -147,6 +157,7 @@ new #[Layout('layouts.public-account-setup')] class extends Component
                             type="text"
                             wire:model="name"
                             placeholder="e.g. John Doe"
+                            required
                             class="font-secondary text-table-row rounded-lg bg-light-primary dark:bg-dark-surface text-light-txt-body dark:text-dark-txt-primary border-light-bd-default dark:border-dark-bd-default placeholder:text-light-txt-muted dark:placeholder:text-dark-txt-muted transition-shadow duration-200 focus:ring-2 focus:ring-secondary/50"
                         />
                         <flux:error name="name" class="font-secondary text-helper text-danger dark:text-dark-danger mt-1" />
@@ -189,14 +200,16 @@ new #[Layout('layouts.public-account-setup')] class extends Component
                     <div class="flex flex-col gap-3">
 
                         <flux:field>
-                            <flux:label class="font-secondary text-table-row font-medium text-light-txt-body dark:text-dark-txt-primary">Phone Number</flux:label>
+                            <flux:label class="font-secondary text-table-row font-medium text-light-txt-body dark:text-dark-txt-primary">
+                                Email
+                            </flux:label>
                             <flux:input
-                                type="tel"
-                                wire:model="phone_number"
-                                placeholder="e.g. 09171234567"
+                                type="email"
+                                wire:model="email_address"
+                                placeholder="e.g. juandelacruz@example.com"
                                 class="font-secondary text-table-row rounded-lg bg-light-primary dark:bg-dark-surface text-light-txt-body dark:text-dark-txt-primary border-light-bd-default dark:border-dark-bd-default placeholder:text-light-txt-muted dark:placeholder:text-dark-txt-muted transition-shadow duration-200 focus:ring-2 focus:ring-secondary/50"
                             />
-                            <flux:error name="phone_number" class="font-secondary text-helper text-danger dark:text-dark-danger mt-1" />
+                            <flux:error name="email_address" class="font-secondary text-helper text-danger dark:text-dark-danger mt-1" />
                         </flux:field>
 
                         <flux:field>

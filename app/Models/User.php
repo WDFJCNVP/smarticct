@@ -4,6 +4,7 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
@@ -61,6 +62,34 @@ class User extends Authenticatable
             'login_locked_until' => 'datetime',
             'login_blocked_at' => 'datetime',
         ];
+    }
+
+    /**
+     * The mobile number is the login identifier. Whatever format it arrives in,
+     * it is always stored as 09XXXXXXXXX; blank becomes NULL (imported operators
+     * may have no number, and NULLs don't collide in the unique index).
+     */
+    protected function phoneNumber(): Attribute
+    {
+        return Attribute::make(
+            set: fn (?string $value) => filled($value) ? static::normalizePhoneNumber($value) : null,
+        );
+    }
+
+    /**
+     * Normalise 09XXXXXXXXX / 9XXXXXXXXX / 639XXXXXXXXX / +639XXXXXXXXX
+     * (spaces, dashes and brackets ignored) to 09XXXXXXXXX. Input that is not a
+     * PH mobile number is returned trimmed, so validation can reject it.
+     */
+    public static function normalizePhoneNumber(string $number): string
+    {
+        $cleaned = preg_replace('/[\s\-().]/', '', $number);
+
+        if (preg_match('/^(?:\+?63|0)?(9\d{9})$/', $cleaned, $matches)) {
+            return '0' . $matches[1];
+        }
+
+        return trim($number);
     }
 
     public function userStatus()
