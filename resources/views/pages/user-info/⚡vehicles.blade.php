@@ -621,11 +621,9 @@ new class extends Component
                                     </flux:label>
                                     <div class="flex items-center gap-2">
                                         <span class="font-secondary text-xs text-light-txt-muted dark:text-dark-txt-muted whitespace-nowrap">Validity Date of Franchise:</span>
-                                        <flux:input
-                                            type="date"
-                                            wire:model="create_franchise_expiry_date"
+                                        <x-formatted-date-input
+                                            model="create_franchise_expiry_date"
                                             :disabled="!$create_has_franchise"
-                                            size="sm"
                                             class="flex-1"
                                             wire:key="franchise-{{ $create_has_franchise }}"
                                         />
@@ -684,7 +682,7 @@ new class extends Component
                             <p class="font-secondary text-xs text-light-txt-muted dark:text-dark-txt-muted truncate">
                                 {{ $vehicle->total_seats }} seats
                                 @if(in_array($vehicle->vehicle_type, ['Bus', 'UV-express']) && $groupNumber) · Group {{ $groupNumber }} @endif
-                                · Registered {{ $vehicle->created_at->format('Y-m-d') }}
+                                · Registered {{ $vehicle->created_at?->timezone('Asia/Manila')->format('M j, Y g:i A') }}
                             </p>
                             <p class="font-secondary text-xs text-light-txt-muted dark:text-dark-txt-muted truncate">
                                 Engine: {{ $vehicle->engine_number ?? '—' }} · Body: {{ $vehicle->body_number ?? '—' }} · Chassis: {{ $vehicle->chassis_number ?? '—' }}
@@ -802,7 +800,7 @@ new class extends Component
 
                         <div>
                             <flux:label class="mb-2 font-secondary text-md text-light-txt-primary dark:text-dark-txt-muted">Date registered</flux:label>
-                            <flux:input value="{{ $vehicle->created_at->format('Y-m-d') }}" disabled size="sm" />
+                            <flux:input value="{{ $vehicle->created_at?->timezone('Asia/Manila')->format('M j, Y g:i A') }}" disabled size="sm" />
                         </div>
 
                         <div>
@@ -844,11 +842,9 @@ new class extends Component
                                     </flux:label>
                                     <div class="flex items-center gap-2">
                                         <span class="font-secondary text-xs text-light-txt-muted dark:text-dark-txt-muted whitespace-nowrap">Validity Date of Franchise:</span>
-                                        <flux:input
-                                            type="date"
-                                            wire:model="editingVehicles.{{ $vehicle->id }}.franchise_expiry_date"
+                                        <x-formatted-date-input
+                                            model="editingVehicles.{{ $vehicle->id }}.franchise_expiry_date"
                                             :disabled="!$this->editingVehicles[$vehicle->id]['has_franchise']"
-                                            size="sm"
                                             class="flex-1"
                                             wire:key="edit-franchise-{{ $vehicle->id }}-{{ $this->editingVehicles[$vehicle->id]['has_franchise'] }}"
                                         />

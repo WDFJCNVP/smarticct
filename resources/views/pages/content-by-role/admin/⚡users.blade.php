@@ -743,19 +743,54 @@ new  #[Layout('layouts.admin-layout')] class extends Component
                                     <div class="min-w-0 flex flex-col">
                                         <span class="font-secondary text-xs md:text-table-row font-medium text-light-txt-body dark:text-dark-txt-primary truncate flex items-center gap-1.5">
                                             {{ $user->name }}
-                                            @if ($user->isDeleted())
-                                                <flux:badge color="zinc" size="sm" class="font-secondary text-badge text-xs">Deleted</flux:badge>
-                                            @elseif ($user->isSuspended())
-                                                <flux:badge color="red" size="sm" class="font-secondary text-badge text-xs">Suspended</flux:badge>
-                                            @endif
-                                            @php($docStatus = $this->operatorDocumentStatus($user))
-                                            @if ($docStatus === 'expired')
-                                                <flux:badge color="red" size="sm" class="font-secondary text-badge text-xs">Docs Expired</flux:badge>
-                                            @elseif ($docStatus === 'expiring')
-                                                <flux:badge color="orange" size="sm" class="font-secondary text-badge text-xs">Docs Expiring</flux:badge>
-                                            @endif
-                                            @if (! $user->hasAccount())
-                                                <flux:badge color="amber" size="sm" class="font-secondary text-badge text-xs">No account</flux:badge>
+                                            @php
+                                                // Collect every flag for this user; they're shown as ONE icon
+                                                // with a tooltip listing each status (most severe first).
+                                                $docStatus = $this->operatorDocumentStatus($user);
+                                                $flags = [];
+
+                                                if ($user->isDeleted()) {
+                                                    $flags[] = ['label' => 'Deleted', 'hint' => 'This user has been deleted.', 'dot' => 'bg-zinc-400', 'severe' => true];
+                                                } elseif ($user->isSuspended()) {
+                                                    $flags[] = ['label' => 'Suspended', 'hint' => 'This account is suspended.', 'dot' => 'bg-red-500', 'severe' => true];
+                                                }
+
+                                                if ($docStatus === 'expired') {
+                                                    $flags[] = ['label' => 'Docs Expired', 'hint' => 'Franchise documents have expired.', 'dot' => 'bg-red-500', 'severe' => true];
+                                                } elseif ($docStatus === 'expiring') {
+                                                    $flags[] = ['label' => 'Docs Expiring', 'hint' => 'Franchise documents are about to expire.', 'dot' => 'bg-orange-500', 'severe' => false];
+                                                }
+
+                                                if (! $user->hasAccount()) {
+                                                    $flags[] = ['label' => 'No account', 'hint' => 'This user has no account yet.', 'dot' => 'bg-amber-500', 'severe' => false];
+                                                }
+
+                                                $hasSevereFlag = collect($flags)->contains('severe', true);
+                                            @endphp
+
+                                            @if (count($flags) > 0)
+                                                <flux:tooltip position="top">
+                                                    <flux:button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="xs"
+                                                        inline
+                                                        icon="exclamation-circle"
+                                                        aria-label="{{ count($flags) }} notice(s): {{ collect($flags)->pluck('label')->join(', ') }}"
+                                                        class="shrink-0 {{ $hasSevereFlag ? 'text-red-500! dark:text-red-400!' : 'text-amber-500! dark:text-amber-400!' }}"
+                                                    />
+                                                    <flux:tooltip.content class="max-w-64 space-y-1.5 font-secondary">
+                                                        @foreach ($flags as $flag)
+                                                            <div class="flex items-start gap-2">
+                                                                <span class="mt-1.5 size-2 shrink-0 rounded-full {{ $flag['dot'] }}"></span>
+                                                                <div class="text-left">
+                                                                    <p class="text-xs font-semibold leading-tight">{{ $flag['label'] }}</p>
+                                                                    <p class="text-xs opacity-80 leading-tight">{{ $flag['hint'] }}</p>
+                                                                </div>
+                                                            </div>
+                                                        @endforeach
+                                                    </flux:tooltip.content>
+                                                </flux:tooltip>
                                             @endif
                                         </span>
                                         <span class="font-secondary text-xs text-light-txt-muted dark:text-dark-txt-muted truncate">

@@ -436,21 +436,19 @@ new #[Layout('layouts.cashier-layout')] class extends Component
 
             <flux:field>
                 <flux:label class="font-secondary text-table-row font-medium text-light-txt-body dark:text-dark-txt-primary">From</flux:label>
-                <flux:input
-                    type="date"
-                    wire:model.live="filterFrom"
-                    size="sm"
-                    class="font-secondary text-table-row"
+                <x-formatted-date-input
+                    model="filterFrom"
+                    live
+                    input-class="font-secondary text-table-row"
                 />
             </flux:field>
 
             <flux:field>
                 <flux:label class="font-secondary text-table-row font-medium text-light-txt-body dark:text-dark-txt-primary">To</flux:label>
-                <flux:input
-                    type="date"
-                    wire:model.live="filterTo"
-                    size="sm"
-                    class="font-secondary text-table-row"
+                <x-formatted-date-input
+                    model="filterTo"
+                    live
+                    input-class="font-secondary text-table-row"
                 />
             </flux:field>
 
@@ -527,18 +525,18 @@ new #[Layout('layouts.cashier-layout')] class extends Component
                 </div>
 
                 <div class="flex items-center gap-2 mt-3">
-                    <flux:input
-                        type="date"
-                        wire:model.live="exportDateFrom"
-                        size="sm"
-                        class="font-secondary text-table-row bg-light-primary dark:bg-dark-surface text-light-txt-body dark:text-dark-txt-primary border-light-bd-default dark:border-dark-bd-default"
+                    <x-formatted-date-input
+                        model="exportDateFrom"
+                        live
+                        class="flex-1"
+                        input-class="font-secondary text-table-row bg-light-primary dark:bg-dark-surface text-light-txt-body dark:text-dark-txt-primary border-light-bd-default dark:border-dark-bd-default"
                     />
                     <span class="text-light-txt-muted dark:text-dark-txt-muted text-sm shrink-0">to</span>
-                    <flux:input
-                        type="date"
-                        wire:model.live="exportDateTo"
-                        size="sm"
-                        class="font-secondary text-table-row bg-light-primary dark:bg-dark-surface text-light-txt-body dark:text-dark-txt-primary border-light-bd-default dark:border-dark-bd-default"
+                    <x-formatted-date-input
+                        model="exportDateTo"
+                        live
+                        class="flex-1"
+                        input-class="font-secondary text-table-row bg-light-primary dark:bg-dark-surface text-light-txt-body dark:text-dark-txt-primary border-light-bd-default dark:border-dark-bd-default"
                     />
                 </div>
                 <flux:text class="mt-1.5 font-secondary text-xs text-light-txt-muted dark:text-dark-txt-muted">
@@ -789,7 +787,7 @@ new #[Layout('layouts.cashier-layout')] class extends Component
                             </flux:table.cell>
 
                             <flux:table.cell align="center" class="hidden md:table-cell px-1 sm:px-2 md:px-4 py-1.5 md:py-2 font-secondary text-xs md:text-table-row text-light-txt-muted dark:text-dark-txt-muted tabular-nums">
-                                {{ \Illuminate\Support\Carbon::parse($txn->occurred_at)->format('Y-m-d H:i') }}
+                                {{ \Illuminate\Support\Carbon::parse($txn->occurred_at)->timezone('Asia/Manila')->format('M j, Y g:i A') }}
                             </flux:table.cell>
                         </flux:table.row>
                     @empty
