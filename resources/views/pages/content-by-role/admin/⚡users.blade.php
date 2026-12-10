@@ -729,9 +729,8 @@ new  #[Layout('layouts.admin-layout')] class extends Component
                 <flux:table.columns sticky class="bg-light-subtle/50 dark:bg-dark-secondary/50 font-secondary text-nav-label text-light-txt-muted dark:text-dark-txt-muted">
                     <flux:table.column align="center" class="px-3! md:px-4! py-2">User</flux:table.column>
                     <flux:table.column align="center" class="px-2 md:px-4 py-2">Role</flux:table.column>
-                    <flux:table.column align="center" class="hidden md:table-cell px-2 md:px-4 py-2">ICCT Card</flux:table.column>
+                    <flux:table.column align="center" class="px-2 md:px-4 py-2">Contact No.</flux:table.column>
                     <flux:table.column align="center" class="hidden lg:table-cell px-2 md:px-4 py-2">Address</flux:table.column>
-                    <flux:table.column align="center" class="hidden sm:table-cell px-2 md:px-4 py-2">Joined</flux:table.column>
                     <flux:table.column align="center" class="px-2! md:px-4! py-2">Details</flux:table.column>
                 </flux:table.columns>
 
@@ -774,22 +773,16 @@ new  #[Layout('layouts.admin-layout')] class extends Component
                                 @endif
                             </flux:table.cell>
 
-                            <flux:table.cell align="center" class="hidden md:table-cell px-2 md:px-4 py-2.5">
-                                @if ($user->card)
-                                    <span class="font-mono text-xs md:text-table-row text-light-txt-muted dark:text-dark-txt-muted">
-                                        **** **** **** {{ substr($user->card->card_number, -4) }}
-                                    </span>
+                            <flux:table.cell align="center" class="px-2 md:px-4 py-2.5 font-secondary text-xs md:text-table-row text-light-txt-body dark:text-dark-txt-primary whitespace-nowrap">
+                                @if ($user->phone_number)
+                                    {{ $user->phone_number }}
                                 @else
-                                    <flux:badge color="zinc" size="sm" class="font-secondary text-badge text-xs">Not issued</flux:badge>
+                                    <span class="text-light-txt-muted dark:text-dark-txt-muted">—</span>
                                 @endif
                             </flux:table.cell>
 
                             <flux:table.cell align="center" class="hidden lg:table-cell px-2 md:px-4 py-2.5 font-secondary text-xs md:text-timestamp text-light-txt-muted dark:text-dark-txt-muted max-w-48 truncate">
                                 {{ $user->address ?: '—' }}
-                            </flux:table.cell>
-
-                            <flux:table.cell align="center" class="hidden sm:table-cell px-2 md:px-4 py-2.5 font-secondary text-xs md:text-timestamp text-light-txt-muted dark:text-dark-txt-muted">
-                                {{ $user->created_at->format('M j, Y') }}
                             </flux:table.cell>
 
                             <flux:table.cell align="center" class="px-2! md:px-4! py-2.5">
@@ -803,7 +796,7 @@ new  #[Layout('layouts.admin-layout')] class extends Component
 
                     @empty
                         <flux:table.row>
-                            <flux:table.cell colspan="6" class="px-2 md:px-4 py-4">
+                            <flux:table.cell colspan="5" class="px-2 md:px-4 py-4">
                                 <div class="flex flex-col items-center justify-center py-6 md:py-12 gap-2">
                                     <flux:icon.users class="w-6 h-6 md:w-8 md:h-8 text-light-txt-muted dark:text-dark-txt-muted" />
                                     <x-text class="font-secondary text-sm md:text-table-row text-light-txt-muted dark:text-dark-txt-muted">
